@@ -637,70 +637,101 @@ object ScoreLayoutEngine {
     private enum class TieSide { SOURCE, TARGET }
 
     /**
-     * Ancla de la ligadura sobre la cabeza de la figura [index]: x en el borde derecho (fuente)
-     * o izquierdo (destino) de la cabeza, y y en el centro vertical de la nota más aguda.
+     * Ancla de una ligadura para una altura concreta ([diatonic]) sobre la cabeza de la figura
+     * [index]: x fuera del borde de la cabeza (derecho en la fuente, izquierdo en el destino) y
+     * y desplazada desde el centro de la cabeza hacia el lado de la curva (el opuesto a la
+     * plica: notas bajas → abajo, notas altas → arriba), para que la curva no atraviese la
+     * cabeza. Devuelve (x, y, dir) con dir +1 si la curva va por abajo y -1 si va por arriba
+     * (coordenadas de pantalla, y creciente hacia abajo).
      */
     private fun tieAnchor(
         box: MeasureBox,
         elements: List<ScoreElement>,
         index: Int,
-        side: TieSide
-    ): Pair<Float, Float>? {
+        side: TieSide,
+        diatonic: Int
+    ): Triple<Float, Float, Float>? {
         val el = elements.getOrNull(index) ?: return null
-        val pitches: List<Pitch> = when (el) {
-            is Note -> listOf(el.pitch)
-            is Chord -> el.pitches
-            is Rest -> return null
-        }
-        if (pitches.isEmpty()) return null
+        if (el is Rest) return null
         var startTick = 0
         for (i in 0 until index) startTick += elements[i].ticks
         val span = box.contentX1 - box.contentX0
         val x = box.contentX0 + (startTick.toFloat() / box.ticksPerMeasure) * span
-        val topDiatonic = pitches.maxOf { it.diatonic }
-        val yUp = (topDiatonic - box.clefBottomDiatonic) / 2f
-        val y = staffY(box.staffTop, yUp)
+        val yUp = (diatonic - box.clefBottomDiatonic) / 2f
         val headGlyph = when (el.duration.type) {
             NoteType.BREVE, NoteType.WHOLE -> GlyphMetrics.NOTEHEAD_WHOLE
             NoteType.HALF -> GlyphMetrics.NOTEHEAD_HALF
             else -> GlyphMetrics.NOTEHEAD_BLACK
         }
         val headW = headGlyph.nex - headGlyph.swx
-        val ax = if (side == TieSide.SOURCE) x + headW + 0.05f else x - 0.05f
-        return ax to y
+        // Lado opuesto a la plica (misma regla que drawNoteGroup: plica arriba si yUp < 2).
+        val dir = if (yUp < 2f) 1f else -1f
+        val ax = if (side == TieSide.SOURCE) x + headW + 0.12f else x - 0.12f
+        // La cabeza mide ±0.5 espacios; el ancla queda 0.42 por fuera del centro, en el
+        // borde de la cabeza y no en su eje.
+        val ay = staffY(box.staffTop, yUp) + dir * 0.42f
+        return Triple(ax, ay, dir)
     }
 
-    /** Dibuja una curva de ligadura entre dos anclas; [dir] +1 curva por abajo, -1 por arriba. */
-    private fun tieCurve(prims: MutableList<Prim>, src: Pair<Float, Float>, tgt: Pair<Float, Float>, dir: Float) {
-        val dist = kotlin.math.abs(tgt.first - src.first)
-        val bulge = (0.45f + dist * 0.1f).coerceIn(0.45f, 1.4f)
+    /**
+     * Pares de alturas (diatónica origen, diatónica destino) a ligar: una curva por cada
+     * altura COMÚN a ambas figuras (en un acorde, cada voz ligada lleva su propia curva, no
+     * solo la más aguda). Si no comparten ninguna altura, un único par con las alturas más
+     * cercanas, para no perder la ligadura marcada por el usuario.
+     */
+    private fun tiePitchPairs(src: ScoreElement, tgt: ScoreElement): List<Pair<Int, Int>> {
+        fun diatonics(el: ScoreElement): List<Int> = when (el) {
+            is Note -> listOf(el.pitch.diatonic)
+            is Chord -> el.pitches.map { it.diatonic }
+            is Rest -> emptyList()
+        }
+        val s = diatonics(src).sorted()
+        val t = diatonics(tgt).sorted()
+        if (s.isEmpty() || t.isEmpty()) return emptyList()
+        val common = s.filter { it in t }
+        if (common.isNotEmpty()) return common.map { it to it }
+        val best = s.flatMap { sd -> t.map { td -> Triple(sd, td, kotlin.math.abs(sd - td)) } }
+            .minByOrNull { it.third } ?: return emptyList()
+        return listOf(best.first to best.second)
+    }
+
+    /** Dibuja una curva de ligadura entre dos anclas (cada una con su propio lado). */
+    private fun tieCurve(prims: MutableList<Prim>, src: Triple<Float, Float, Float>, tgt: Triple<Float, Float, Float>) {
+        val dx = tgt.first - src.first
+        val dist = kotlin.math.abs(dx)
+        val bulge = (0.4f + dist * 0.09f).coerceIn(0.4f, 1.3f)
         prims.add(
             Prim.Curve(
                 src.first, src.second,
-                src.first + (tgt.first - src.first) * 0.3f, src.second + dir * bulge,
-                tgt.first - (tgt.first - src.first) * 0.3f, tgt.second + dir * bulge,
+                src.first + dx * 0.35f, src.second + src.third * bulge,
+                tgt.first - dx * 0.35f, tgt.second + tgt.third * bulge,
                 tgt.first, tgt.second
             )
         )
     }
 
-    /** Media de la ligadura que cruza un salto de sistema: arco corto hasta la barra. */
-    private fun tieStub(prims: MutableList<Prim>, from: Pair<Float, Float>, to: Float, y: Float, dir: Float) {
-        val dx = to - from.first
+    /**
+     * Media de la ligadura que cruza un salto de sistema: arco corto desde el ancla hasta la
+     * barra del borde del sistema ([toX] queda DENTRO del compás, junto a la barra).
+     */
+    private fun tieStub(prims: MutableList<Prim>, anchor: Triple<Float, Float, Float>, toX: Float) {
+        val dx = toX - anchor.first
+        val bulge = minOf(0.38f, maxOf(0.15f, kotlin.math.abs(dx) * 0.22f))
         prims.add(
             Prim.Curve(
-                from.first, from.second,
-                from.first + dx * 0.35f, from.second + dir * 0.35f,
-                to - dx * 0.35f, y + dir * 0.35f,
-                to, y
+                anchor.first, anchor.second,
+                anchor.first + dx * 0.35f, anchor.second + anchor.third * bulge,
+                toX - dx * 0.35f, anchor.second + anchor.third * bulge,
+                toX, anchor.second
             )
         )
     }
 
     /**
-     * Pasada final: por cada figura con [Note.tieToNext]/[Chord.tieToNext] genera la curva de
-     * ligadura hacia su siguiente nota adyacente. Si ambas cajas quedan en el mismo sistema se
-     * traza una curva completa; si hay salto de sistema, dos mitades (una en cada barra).
+     * Pasada final: por cada figura con [Note.tieToNext]/[Chord.tieToNext] genera la(s) curva(s)
+     * de ligadura hacia su siguiente nota adyacente (una por altura común; cruza barreras de
+     * compás). Si ambas cajas quedan en el mismo sistema se traza una curva completa; si hay
+     * salto de sistema, dos mitades (una en cada barra).
      */
     private fun addTieCurves(
         prims: MutableList<Prim>,
@@ -717,19 +748,17 @@ object ScoreLayoutEngine {
                     val srcBox = measureBoxes.firstOrNull { it.part == p && it.measureIndex == mi } ?: return@forEachIndexed
                     val tgtBox = measureBoxes.firstOrNull { it.part == p && it.measureIndex == target.measure } ?: return@forEachIndexed
                     val tgtElements = parts[target.part].measures.getOrNull(target.measure)?.elements ?: return@forEachIndexed
-                    val src = tieAnchor(srcBox, measure.elements, idx, TieSide.SOURCE) ?: return@forEachIndexed
-                    val tgt = tieAnchor(tgtBox, tgtElements, target.index, TieSide.TARGET) ?: return@forEachIndexed
-                    if (srcBox.staffTop == tgtBox.staffTop) {
-                        val midY = srcBox.staffTop + STAFF_HEIGHT / 2f
-                        val dir = if (src.second > midY) 1f else -1f
-                        tieCurve(prims, src, tgt, dir)
-                    } else {
-                        // salto de sistema: mitades en ambas barras
-                        val dirS = if (src.second > srcBox.staffTop + STAFF_HEIGHT / 2f) 1f else -1f
-                        tieStub(prims, src, srcBox.x1 + 0.2f, src.second, dirS)
-                        val dirT = if (tgt.second > tgtBox.staffTop + STAFF_HEIGHT / 2f) 1f else -1f
-                        // la mitad de destino se traza de la barra hacia la nota
-                        tieStub(prims, tgt, tgtBox.x0 - 0.2f, tgt.second, dirT)
+                    val tgtEl = tgtElements.getOrNull(target.index) ?: return@forEachIndexed
+                    for ((srcDiatonic, tgtDiatonic) in tiePitchPairs(el, tgtEl)) {
+                        val src = tieAnchor(srcBox, measure.elements, idx, TieSide.SOURCE, srcDiatonic) ?: continue
+                        val tgt = tieAnchor(tgtBox, tgtElements, target.index, TieSide.TARGET, tgtDiatonic) ?: continue
+                        if (srcBox.staffTop == tgtBox.staffTop) {
+                            tieCurve(prims, src, tgt)
+                        } else {
+                            // Salto de sistema: mitades dentro de cada barra, junto al borde.
+                            tieStub(prims, src, srcBox.x1 - 0.05f)
+                            tieStub(prims, tgt, tgtBox.x0 + 0.15f)
+                        }
                     }
                 }
             }

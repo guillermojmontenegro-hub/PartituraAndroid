@@ -6,6 +6,7 @@ import com.example.mispartiturasb.core.model.KeySignature
 import com.example.mispartiturasb.core.model.Note
 import com.example.mispartiturasb.core.model.NoteType
 import com.example.mispartiturasb.core.model.Pitch
+import com.example.mispartiturasb.core.model.Rest
 import com.example.mispartiturasb.core.model.Score
 import com.example.mispartiturasb.core.model.ScoreOps
 import com.example.mispartiturasb.core.model.Step
@@ -713,14 +714,14 @@ class HandwritingTest {
         score = ScoreOps.putElement(score, 0, 0, 480, Note(Duration(NoteType.QUARTER), Pitch(Step.E, 4))).first
         val box = tieBox()
         // Arco de tick 0 a tick 480 (x = 4 y x = 13).
-        val (tied, ref) = InkInterpreter.applyTies(score, box, xOfTick(0), xOfTick(480))
+        val (tied, ref) = InkInterpreter.applyTies(score, listOf(box), xOfTick(0), xOfTick(480))
         assertNotNull(ref)
         assertEquals(1, ref!!.index)
         val els = tied.parts[0].measures[0].elements
         assertTrue((els[0] as Note).tieToNext)
         assertTrue(ScoreOps.isTieStop(tied, com.example.mispartiturasb.core.model.ElementRef(0, 0, 1)))
         // Idempotente: volver a aplicar sobre el mismo arco no duplica ligaduras.
-        val (tied2, ref2) = InkInterpreter.applyTies(tied, box, xOfTick(0), xOfTick(480))
+        val (tied2, ref2) = InkInterpreter.applyTies(tied, listOf(box), xOfTick(0), xOfTick(480))
         assertNotNull(ref2)
         val first = ScoreOps.elementAt(tied2, com.example.mispartiturasb.core.model.ElementRef(0, 0, 0))
         assertTrue((first as Note).tieToNext)
@@ -734,7 +735,7 @@ class HandwritingTest {
         score = ScoreOps.putElement(score, 0, 0, 0, Note(Duration(NoteType.QUARTER), Pitch(Step.C, 4))).first
         score = ScoreOps.putElement(score, 0, 0, 960, Note(Duration(NoteType.QUARTER), Pitch(Step.E, 4))).first
         val box = tieBox()
-        val (tied, ref) = InkInterpreter.applyTies(score, box, xOfTick(0), xOfTick(960))
+        val (tied, ref) = InkInterpreter.applyTies(score, listOf(box), xOfTick(0), xOfTick(960))
         assertNull(ref)
         val first = ScoreOps.elementAt(tied, com.example.mispartiturasb.core.model.ElementRef(0, 0, 0))
         assertFalse((first as Note).tieToNext)
@@ -747,10 +748,67 @@ class HandwritingTest {
         score = ScoreOps.putElement(score, 0, 0, 480, Note(Duration(NoteType.QUARTER), Pitch(Step.E, 4))).first
         val box = tieBox()
         // Arco corto: solo cubre la primera negra (tick 300 + margen 120 < 480).
-        val (tied, ref) = InkInterpreter.applyTies(score, box, xOfTick(0), xOfTick(300))
+        val (tied, ref) = InkInterpreter.applyTies(score, listOf(box), xOfTick(0), xOfTick(300))
         assertNull(ref)
         val first = ScoreOps.elementAt(tied, com.example.mispartiturasb.core.model.ElementRef(0, 0, 0))
         assertFalse((first as Note).tieToNext)
+    }
+
+    private fun tieBox1(): MeasureBox = MeasureBox(
+        part = 0, measureIndex = 1,
+        x0 = 40f, x1 = 76f, contentX0 = 44f, contentX1 = 76f,
+        staffTop = staffTop, ticksPerMeasure = 1920,
+        clefBottomDiatonic = bottomDiatonic, key = KeySignature(0)
+    )
+
+    /** X de pantalla para un tick dado dentro de [box] (mapeo proporcional del layout). */
+    private fun xOfTickIn(box: MeasureBox, tick: Int): Float =
+        box.contentX0 + tick / box.ticksPerMeasure.toFloat() * (box.contentX1 - box.contentX0)
+
+    /** Compás 0 lleno de negras (última en tick 1440) y compás 1 con una negra en tick 0. */
+    private fun twoMeasureScore(): com.example.mispartiturasb.core.model.Score {
+        var s = ScoreOps.normalize(Score.createDefault("Test", 2))
+        s = ScoreOps.putElement(s, 0, 0, 0, Note(Duration(NoteType.QUARTER), Pitch(Step.C, 4))).first
+        s = ScoreOps.putElement(s, 0, 0, 480, Note(Duration(NoteType.QUARTER), Pitch(Step.E, 4))).first
+        s = ScoreOps.putElement(s, 0, 0, 960, Note(Duration(NoteType.QUARTER), Pitch(Step.G, 4))).first
+        s = ScoreOps.putElement(s, 0, 0, 1440, Note(Duration(NoteType.QUARTER), Pitch(Step.C, 5))).first
+        s = ScoreOps.putElement(s, 0, 1, 0, Note(Duration(NoteType.QUARTER), Pitch(Step.C, 5))).first
+        return s
+    }
+
+    @Test
+    fun apply_ties_accepts_an_arc_between_measures() {
+        val score = twoMeasureScore()
+        val box0 = tieBox()
+        val box1 = tieBox1()
+        // Arco de la última negra del compás 0 (tick 1440) a la primera del compás 1 (tick 0).
+        val (tied, ref) = InkInterpreter.applyTies(
+            score, listOf(box0, box1), xOfTickIn(box0, 1440), xOfTickIn(box1, 0)
+        )
+        assertNotNull(ref)
+        assertEquals(com.example.mispartiturasb.core.model.ElementRef(0, 1, 0), ref)
+        val lastOfFirst = ScoreOps.elementAt(tied, com.example.mispartiturasb.core.model.ElementRef(0, 0, 3))
+        assertTrue((lastOfFirst as Note).tieToNext)
+        assertTrue(ScoreOps.isTieStop(tied, com.example.mispartiturasb.core.model.ElementRef(0, 1, 0)))
+        // Las negras anteriores no se ligan: el arco solo cubre el par fronterizo.
+        val prev = ScoreOps.elementAt(tied, com.example.mispartiturasb.core.model.ElementRef(0, 0, 2))
+        assertFalse((prev as Note).tieToNext)
+    }
+
+    @Test
+    fun apply_ties_does_not_cross_a_rest_at_the_start_of_the_next_measure() {
+        var score = twoMeasureScore()
+        // Sustituir el inicio del compás 1 por un silencio: la negra queda en tick 480.
+        score = ScoreOps.putElement(score, 0, 1, 0, Rest(Duration(NoteType.QUARTER))).first
+        score = ScoreOps.putElement(score, 0, 1, 480, Note(Duration(NoteType.QUARTER), Pitch(Step.C, 5))).first
+        val box0 = tieBox()
+        val box1 = tieBox1()
+        val (tied, ref) = InkInterpreter.applyTies(
+            score, listOf(box0, box1), xOfTickIn(box0, 1440), xOfTickIn(box1, 480)
+        )
+        assertNull(ref)
+        val lastOfFirst = ScoreOps.elementAt(tied, com.example.mispartiturasb.core.model.ElementRef(0, 0, 3))
+        assertFalse((lastOfFirst as Note).tieToNext)
     }
 
     @Test
@@ -771,7 +829,7 @@ class HandwritingTest {
         var cur = res.score
         var lastRef: com.example.mispartiturasb.core.model.ElementRef? = null
         for ((x0, x1) in res.ties) {
-            val (ns, r) = InkInterpreter.applyTies(cur, box, x0, x1)
+            val (ns, r) = InkInterpreter.applyTies(cur, listOf(box), x0, x1)
             cur = ns
             lastRef = r
         }

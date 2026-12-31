@@ -1060,7 +1060,9 @@ private fun commitInk(strokes: List<Stroke>, layout: ScoreLayout, state: EditorS
     var pending = state.pendingAlter
     var lastRef: ElementRef? = state.selected
     val messages = ArrayList<String>()
-    val pendingTies = ArrayList<Pair<MeasureBox, Pair<Float, Float>>>()
+    // Los arcos se resuelven al final con TODAS las cajas de su parte: un arco puede
+    // empezar en el último compás y terminar en el primero del siguiente.
+    val pendingTies = ArrayList<Pair<Int, Pair<Float, Float>>>()
     for (group in StrokeGrouper.group(strokes)) {
         val cx = (group.minOf { it.minX } + group.maxOf { it.maxX }) / 2f
         val cy = (group.minOf { it.minY } + group.maxOf { it.maxY }) / 2f
@@ -1073,11 +1075,12 @@ private fun commitInk(strokes: List<Stroke>, layout: ScoreLayout, state: EditorS
         if (res.score != curScore) curScore = res.score
         pending = res.pendingAlter
         if (res.inserted) lastRef = res.ref
-        for (tie in res.ties) pendingTies.add(box to tie)
+        for (tie in res.ties) pendingTies.add(box.part to tie)
         if (res.message.isNotBlank()) messages.add(res.message)
     }
-    for ((box, tie) in pendingTies) {
-        val (ns, ref) = InkInterpreter.applyTies(curScore, box, tie.first, tie.second)
+    for ((part, tie) in pendingTies) {
+        val boxes = layout.measureBoxes.filter { it.part == part }
+        val (ns, ref) = InkInterpreter.applyTies(curScore, boxes, tie.first, tie.second)
         if (ref != null) {
             curScore = ns
             lastRef = ref
