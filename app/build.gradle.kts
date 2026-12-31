@@ -4,13 +4,13 @@ plugins {
 }
 
 android {
-    namespace = "com.example.mispartiturasb"
+    namespace = "com.example.clef"
     compileSdk {
         version = release(37)
     }
 
     defaultConfig {
-        applicationId = "com.example.mispartiturasb"
+        applicationId = "com.example.clef"
         minSdk = 24
         targetSdk = 37
         versionCode = 1

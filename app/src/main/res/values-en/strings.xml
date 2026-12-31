@@ -1,0 +1,395 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Clef</string>
+
+    <!-- Common -->
+    <string name="common_cancel">Cancel</string>
+    <string name="common_delete">Delete</string>
+    <string name="common_save">Save</string>
+    <string name="common_close">Close</string>
+    <string name="common_done">Done</string>
+    <string name="common_understood">Got it</string>
+    <string name="common_accept">Accept</string>
+    <string name="common_open">Open</string>
+    <string name="common_title">Title</string>
+    <string name="common_composer">Composer</string>
+
+    <!-- Note values -->
+    <string name="note_type_breve">Breve</string>
+    <string name="note_type_whole">Whole note</string>
+    <string name="note_type_half">Half note</string>
+    <string name="note_type_quarter">Quarter note</string>
+    <string name="note_type_eighth">Eighth note</string>
+    <string name="note_type_sixteenth">Sixteenth note</string>
+    <string name="note_type_thirty_second">Thirty-second note</string>
+
+    <!-- Marks and ornamentation -->
+    <string name="mark_staccato">Staccato</string>
+    <string name="mark_tenuto">Tenuto</string>
+    <string name="mark_accent">Accent</string>
+    <string name="mark_marcato">Marcato</string>
+    <string name="mark_trill">Trill</string>
+    <string name="mark_turn">Turn</string>
+    <string name="mark_fermata">Fermata</string>
+
+    <!-- Clefs -->
+    <string name="clef_treble">Treble</string>
+    <string name="clef_bass">Bass</string>
+    <string name="clef_alto">Alto</string>
+    <string name="clef_tenor">Tenor</string>
+
+    <!-- Formats -->
+    <string name="format_musicxml">MusicXML</string>
+    <string name="format_mxl">Compressed MusicXML</string>
+    <string name="format_midi">MIDI</string>
+    <string name="format_abc">ABC</string>
+    <string name="format_mei">MEI</string>
+    <string name="format_musescore">MuseScore</string>
+    <string name="format_lilypond">LilyPond</string>
+    <string name="format_pdf">PDF</string>
+    <string name="format_png">PNG image</string>
+
+    <!-- Theme -->
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+
+    <!-- Editor modes -->
+    <string name="editor_mode_read">Read</string>
+    <string name="editor_mode_edit">Edit</string>
+    <string name="editor_mode_pencil">Pencil</string>
+
+    <!-- Pencil: spans -->
+    <string name="pencil_span_crescendo">Crescendo &lt;</string>
+    <string name="pencil_span_diminuendo">Diminuendo &gt;</string>
+    <string name="pencil_span_slur">Phrase slur</string>
+    <string name="pencil_span_tie">Tie</string>
+
+    <!-- Reader: status and tools -->
+    <string name="reader_status_loading">Loading…</string>
+    <string name="reader_status_ready">Reading</string>
+    <string name="reader_status_saving">Saving…</string>
+    <string name="reader_status_saved">Annotations saved</string>
+    <string name="reader_status_failed">Error saving</string>
+    <string name="reader_status_unavailable">Could not read the annotations</string>
+    <string name="reader_tool_scroll">Move</string>
+    <string name="reader_tool_pen">Draw</string>
+    <string name="reader_tool_text">Text</string>
+    <string name="reader_tool_erase">Erase</string>
+
+    <!-- Ink interpreter -->
+    <string name="ink_draw_on_staff">Draw a figure on the staff</string>
+    <string name="ink_not_recognized">Not recognized. Try drawing bigger or slower.</string>
+    <string name="ink_rest_too_long">A %1$s rest does not fit in this measure</string>
+    <string name="ink_rest_no_space">The rest does not fit there: draw it in a free space</string>
+    <string name="ink_rest_placed">%1$s rest</string>
+    <string name="ink_note_too_long">A %1$s figure does not fit in this measure</string>
+    <string name="ink_note_no_space">The note does not fit there: draw it in a free space</string>
+    <string name="ink_note_placed">%1$s %2$s</string>
+    <string name="ink_acc_sharp">♯ Sharp: now draw the note to the right</string>
+    <string name="ink_acc_double_sharp">𝄪 Double sharp: now draw the note</string>
+    <string name="ink_acc_natural">♮ Natural: now draw the note to the right</string>
+    <string name="ink_acc_flat">♭ Flat: now draw the note to the right</string>
+    <string name="ink_acc_double_flat">𝄫 Double flat: now draw the note</string>
+    <string name="ink_acc_other">Accidental recognized</string>
+
+    <!-- Pencil: editor messages -->
+    <string name="pencil_outside_measure">Draw inside a measure</string>
+    <string name="pencil_tie_added">Tie added</string>
+    <string name="pencil_tie_no_figures">The tie did not land on figures to tie</string>
+    <string name="pencil_not_recognized">Not recognized. Try drawing bigger.</string>
+
+    <!-- Editor: state messages -->
+    <string name="ed_tap_later_final">Tap a later final on the same staff</string>
+    <string name="ed_dynamic_exists">There is already a dynamic in that span</string>
+    <string name="ed_tie_duration_height">A tie requires adjacent figures of the same pitch</string>
+    <string name="ed_phrase_tie_exists">There is already a phrase slur in that span</string>
+    <string name="ed_type_too_long">%1$s does not fit in this measure (%2$d beats of 4/4)</string>
+    <string name="ed_dot_too_long">It does not fit in this measure with a dot</string>
+    <string name="ed_whole_no_dot">A whole note cannot be dotted</string>
+    <string name="ed_converted_to_note">Converted to note: %1$s</string>
+    <string name="ed_converted_to_rest">Converted to rest</string>
+    <string name="ed_duration_too_long">%1$s does not fit in this measure</string>
+    <string name="ed_note_inserted">%1$s %2$s inserted</string>
+    <string name="ed_rest_inserted">%1$s rest inserted</string>
+    <string name="ed_note_moved">%1$s %2$s moved</string>
+    <string name="ed_chord_moved">Chord moved</string>
+    <string name="ed_min_one_measure">The score must have at least one measure</string>
+    <string name="ed_tuplet_too_long">The tuplet %1$d:%2$d does not fit in this measure</string>
+    <string name="ed_tuplet_applied">Tuplet %1$d:%2$d applied</string>
+    <string name="ed_tuplet_removed">Tuplet removed</string>
+    <string name="ed_rests_no_chords">Rests cannot form chords</string>
+    <string name="ed_chord_max_voices">Maximum of 5 voices per chord</string>
+    <string name="ed_chord_voice_added">Voice %1$s added to the chord</string>
+    <string name="ed_chord_voice_removed">Voice removed from the chord</string>
+    <string name="ed_ties_need_notes">Ties apply to notes and chords</string>
+    <string name="ed_tie_incoming_removed">Incoming tie removed</string>
+    <string name="ed_no_next_note">There is no adjacent next note to tie</string>
+    <string name="ed_tie_added">Tie added to the next note</string>
+    <string name="ed_tie_outgoing_removed">Outgoing tie removed</string>
+    <string name="ed_describe_note">%1$s %2$s%3$s</string>
+    <string name="ed_describe_chord">Chord (%1$d notes) %2$s%3$s</string>
+    <string name="ed_describe_rest">%1$s rest%2$s</string>
+    <string name="ed_dots_one">" with dot"</string>
+    <string name="ed_dots_many">" with %1$d dots"</string>
+
+    <!-- Codecs -->
+    <string name="codec_export_only">The %1$s format is exported from the rendering layer</string>
+    <string name="codec_unknown_format">File format not recognized</string>
+    <string name="codec_no_reader">Format without reader: %1$s</string>
+    <string name="codec_invalid">Invalid %1$s file: %2$s</string>
+    <string name="codec_zip_too_many">The ZIP contains too many entries</string>
+    <string name="codec_zip_too_large">The decompressed content is too large</string>
+
+    <string name="ms_import_only">MuseScore is only available for import</string>
+    <string name="ms_no_document">The file does not contain a valid MuseScore document</string>
+    <string name="ms_no_score">The file does not contain a score</string>
+    <string name="ms_no_measures">The MuseScore score contains no measures</string>
+    <string name="ms_bad_measure">Invalid MuseScore measure</string>
+    <string name="ms_no_mscx">The .mscz file does not contain a .mscx score</string>
+    <string name="ms_no_doctype">DOCTYPE declarations are not allowed</string>
+    <string name="ms_irregular_group">Unsupported MuseScore irregular group</string>
+    <string name="ms_voice_offset">Unsupported MuseScore voice offset</string>
+    <string name="ms_voice_offset_invalid">Invalid voice offset</string>
+    <string name="ms_bad_figure">Unsupported MuseScore figure: %1$s</string>
+    <string name="ms_chord_no_notes">MuseScore chord without notes</string>
+    <string name="ms_bad_pitch">Invalid MuseScore pitch</string>
+
+    <string name="mei_bad_format">Malformed MEI: %1$s</string>
+    <string name="mei_not_mei">Not a MEI file</string>
+    <string name="mei_no_score">MEI without &lt;score&gt;</string>
+
+    <string name="abc_no_key">ABC without K field:</string>
+    <string name="abc_no_notes">ABC without notes</string>
+
+    <string name="midi_not_midi">Not a MIDI file</string>
+    <string name="midi_smpte">MIDI with SMPTE division not supported</string>
+    <string name="midi_bad_division">Invalid MIDI division</string>
+    <string name="midi_no_notes">The MIDI file contains no notes</string>
+
+    <string name="xml_not_partwise">Only MusicXML score-partwise is supported</string>
+    <string name="xml_no_parts">The file contains no parts</string>
+    <string name="mxl_no_musicxml">The .mxl file does not contain MusicXML</string>
+    <string name="xml_bad_format">Malformed XML: %1$s</string>
+    <string name="ly_not_supported">LilyPond import is not supported; convert the file to MusicXML</string>
+
+    <!-- Imported documents -->
+    <string name="idoc_prepare_failed">Could not prepare the local copy</string>
+    <string name="idoc_read_failed">Could not read the file</string>
+    <string name="idoc_save_failed">Could not save the local copy</string>
+    <string name="idoc_delete_failed">Could not delete the file</string>
+
+    <!-- Home -->
+    <string name="home_tagline">Read, edit and compose music</string>
+    <string name="home_hero_title">Your composition studio</string>
+    <string name="home_hero_body">Import or create a score, edit it note by note or draw it by hand with the pencil, and export it to the format you need.</string>
+    <string name="home_new">New</string>
+    <string name="home_import">Import</string>
+    <string name="home_importing">Importing file…</string>
+    <string name="home_saved_header">Saved scores</string>
+    <string name="home_saved_loading">Looking for saved scores…</string>
+    <string name="home_saved_empty">You have no saved scores yet. Create a new one, open a file or try a sample.</string>
+    <string name="home_originals_header">Original files</string>
+    <string name="home_share_original">Share original</string>
+    <string name="home_delete_original">Delete original</string>
+    <string name="home_samples_header">Samples to try</string>
+    <string name="home_formats_header">Supported formats</string>
+    <string name="home_bravura">Bravura music font (SIL Open Font License).</string>
+    <string name="home_theme">Theme: %1$s</string>
+    <string name="home_read_dialog_body">Read lets you annotate without changing the music. Edit includes Edit and Pencil.</string>
+    <string name="home_edit_mode">Edit</string>
+    <string name="home_imported_title">Imported file</string>
+    <string name="home_delete_original_title">Delete original file</string>
+    <string name="home_delete_original_body">Delete the copy of "%1$s"? Editable scores will not be deleted.</string>
+    <string name="home_error_save">Could not save the score.</string>
+    <string name="home_error_import">Could not import the file.\n%1$s</string>
+    <string name="home_error_too_large">The file exceeds the supported size for editing.</string>
+    <string name="home_original_not_editable">"%1$s" is in Original files. It could not be converted to an editable score.\n%2$s</string>
+    <string name="home_chooser_share">Share file</string>
+    <string name="home_chooser_open">Open file</string>
+    <string name="home_error_share_file">Could not share "%1$s".</string>
+    <string name="home_error_open_file">Could not open "%1$s".</string>
+    <string name="home_error_sample">Could not prepare the sample "%1$s".</string>
+    <string name="home_error_load">Could not load "%1$s"</string>
+    <string name="home_chooser_share_score">Share "%1$s"</string>
+    <string name="home_error_share_score">Could not share "%1$s".\n%2$s</string>
+    <string name="home_error_delete_file">Could not delete "%1$s".</string>
+    <string name="home_delete_score_title">Delete score</string>
+    <string name="home_delete_score_body">Delete "%1$s" and its annotations? This action cannot be undone.</string>
+    <string name="home_error_delete_score">Could not delete "%1$s".</string>
+    <string name="home_share_title">Share "%1$s"</string>
+    <string name="home_share_body">Choose the format you want to share the score in.</string>
+    <string name="home_notice_title">Notice</string>
+    <string name="home_cd_read">Read "%1$s"</string>
+    <string name="home_cd_edit">Edit "%1$s"</string>
+    <string name="home_cd_share">Share "%1$s"</string>
+    <string name="home_cd_delete">Delete "%1$s"</string>
+    <string name="home_new_score_title">New score</string>
+    <string name="home_optional">Optional</string>
+    <string name="home_measures_label">Measures</string>
+    <string name="home_staff_singular">Staff (line)</string>
+    <string name="home_staff_plural">Staves (lines)</string>
+    <string name="home_time_signature">Time signature (meter)</string>
+    <string name="home_key_label">Key</string>
+    <string name="home_clef_label">Clef</string>
+    <string name="home_clef_per_staff">Clef of each staff</string>
+    <string name="home_create">Create</string>
+
+    <!-- Samples -->
+    <string name="sample_escala_title">C Major Scale</string>
+    <string name="sample_escala_subtitle">Exercise · 6 measures</string>
+    <string name="sample_oda_title">Ode to Joy</string>
+    <string name="sample_oda_subtitle">L. van Beethoven · 8 measures</string>
+    <string name="sample_noche_title">Silent Night (opening)</string>
+    <string name="sample_noche_subtitle">Traditional · 3/4</string>
+    <string name="sample_arpegios_title">Arpeggios in G</string>
+    <string name="sample_arpegios_subtitle">Exercise · G major key signature</string>
+
+    <!-- Home: format descriptions -->
+    <string name="home_format_hint_musicxml">Editable file for music notation</string>
+    <string name="home_format_hint_mxl">MusicXML compressed in a ZIP</string>
+    <string name="home_format_hint_midi">Sound track of the score</string>
+    <string name="home_format_hint_abc">Plain text with chords and lyrics</string>
+    <string name="home_format_hint_mei">Digital music encoding</string>
+    <string name="home_format_hint_musescore">MuseScore score (import only)</string>
+    <string name="home_format_hint_lilypond">Source file for LilyPond</string>
+    <string name="home_format_hint_pdf">Paginated A4 document, ready to print</string>
+    <string name="home_format_hint_png">Image of the score</string>
+
+    <!-- Editor: UI -->
+    <string name="editor_export_title">Export score</string>
+    <string name="editor_generating">Generating file…</string>
+    <string name="editor_exported">Exported: %1$s</string>
+    <string name="editor_write_error">Could not write the file</string>
+    <string name="editor_preparing">Preparing %1$s…</string>
+    <string name="editor_picker_error">Could not open the file picker: %1$s</string>
+    <string name="editor_export_error">Could not export: %1$s</string>
+    <string name="editor_tap_note_chord">Tap a note or a chord</string>
+    <string name="editor_tap_measure_dynamic">Tap the measure where the dynamic goes</string>
+    <string name="editor_tap_note_chord_alt">Tap a note or a chord</string>
+    <string name="editor_details_title">Score details</string>
+    <string name="editor_composer_placeholder">Composer name</string>
+    <string name="editor_composer_hint">The composer appears on the engraved cover page and is exported with the score.</string>
+    <string name="editor_settings_title">Meter, key and clef</string>
+    <string name="editor_since_start">From the start</string>
+    <string name="editor_measure_n">Measure %1$d</string>
+    <string name="editor_measure_selection">Measure (selection)</string>
+    <string name="editor_measure_from">Meter (from measure %1$d)</string>
+    <string name="editor_key_from">Key (from measure %1$d)</string>
+    <string name="editor_clef_from">Clef (from the start)</string>
+    <string name="editor_time_hint">Changing the meter readjusts the following measures.</string>
+    <string name="editor_pencil_help_title">How to draw with the pencil</string>
+    <string name="editor_pencil_help_body">• Whole note: hollow oval without stem.\n• Half note: hollow oval with stem.\n• Quarter note: filled head with stem.\n• Eighth, sixteenth or thirty-second: add 1, 2 or 3 flags at the top of the stem.\n• Marks: pick one and tap notes to add or remove it. Switch back to Draw to write.\n• Accidental: pick one for the next note. Done recognizes the strokes without waiting.\n• Rests: horizontal bar on top = whole; bar in the middle = half; high zigzag = quarter; lower zigzag = eighth.\n• Sharp: two parallel verticals. Natural: two offset verticals. Flat: vertical with a small loop at the bottom right.\n• Tie: draw a curved low arc over the figures you want to tie (one to three, consecutive).\n• An accidental applies to the next note you draw.\n• Notes and rests stay where you draw them. If there is already a figure there, draw in a free space.\n• The pitch snaps to the nearest line or space.\n• Draw each figure with big strokes and take a short pause between figures.\n• Tap and drag a note (here or in Edit) to change its pitch and position within the measure.\n• One finger draws or drags a note; two fingers pan the score.</string>
+    <string name="editor_exit">Exit</string>
+    <string name="editor_measure_count">%1$d measures</string>
+    <string name="editor_undo_ink">Remove last stroke</string>
+    <string name="editor_undo">Undo</string>
+    <string name="editor_redo">Redo</string>
+    <string name="editor_more">More options</string>
+    <string name="editor_menu_export">Export…</string>
+    <string name="editor_menu_details">Score details…</string>
+    <string name="editor_menu_settings">Meter, key and clef…</string>
+    <string name="editor_menu_add_measure">Add measure</string>
+    <string name="editor_menu_remove_measure">Remove last measure</string>
+    <string name="editor_zoom_in">Zoom in</string>
+    <string name="editor_zoom_out">Zoom out</string>
+    <string name="editor_insert_figure">Insert figure</string>
+    <string name="editor_tap_another">Tap another figure to edit it</string>
+    <string name="editor_tap_free_space">Tap a free space on the staff</string>
+    <string name="editor_insert">Insert</string>
+    <string name="editor_edit">Edit</string>
+    <string name="editor_delete_figure">Delete figure</string>
+    <string name="editor_hide_controls">Hide controls</string>
+    <string name="editor_show_controls">Show controls</string>
+    <string name="editor_what_is">It is:</string>
+    <string name="editor_note">Note</string>
+    <string name="editor_rest">Rest</string>
+    <string name="editor_dot">Dot</string>
+    <string name="editor_dot_n">Dot (%1$s)</string>
+    <string name="editor_pitch">Pitch:</string>
+    <string name="editor_up">Up</string>
+    <string name="editor_down">Down</string>
+    <string name="editor_octave_up">+8va</string>
+    <string name="editor_octave_down">-8va</string>
+    <string name="editor_tie_label">Tie:</string>
+    <string name="editor_tie_next">Next →</string>
+    <string name="editor_tie_start">→ Tied</string>
+    <string name="editor_tie_stop">← Tied</string>
+    <string name="editor_tie_both">↔ Tied</string>
+    <string name="editor_chord_label">Chord:</string>
+    <string name="editor_add_third">+ Add 3rd</string>
+    <string name="editor_add_voice">+ Voice</string>
+    <string name="editor_tuplet_label">Irregular group:</string>
+    <string name="editor_remove">Remove</string>
+    <string name="editor_draw">Draw</string>
+    <string name="editor_accidental">Accidental</string>
+    <string name="editor_help">Help</string>
+    <string name="editor_pending_accidental">Pending accidental: %1$s</string>
+    <string name="editor_cancel_pending">Cancel pending accidental</string>
+    <string name="editor_pick_accidental">Choose the accidental for the next note.</string>
+    <string name="editor_point_start">the start</string>
+    <string name="editor_point_end">the end</string>
+    <string name="editor_place_note">on a note or chord</string>
+    <string name="editor_place_measure">in the measure</string>
+    <string name="editor_span_hint">%1$s: tap %2$s %3$s.</string>
+    <string name="editor_mark_hint">%1$s: tap a note to add or remove the mark.</string>
+    <string name="editor_default_hint">Draw or pick a mark. Swipe the row to see more.</string>
+    <string name="editor_alter_double_sharp">𝄪 double sharp</string>
+    <string name="editor_alter_sharp">♯ sharp</string>
+    <string name="editor_alter_natural">♮ natural</string>
+    <string name="editor_alter_flat">♭ flat</string>
+    <string name="editor_alter_double_flat">𝄫 double flat</string>
+    <string name="editor_alter_none">none</string>
+
+    <!-- Editor: format descriptions -->
+    <string name="editor_format_hint_musicxml">Standard XML; can be opened in other programs</string>
+    <string name="editor_format_hint_mxl">MusicXML compressed in a ZIP</string>
+    <string name="editor_format_hint_midi">MIDI events (Standard MIDI File)</string>
+    <string name="editor_format_hint_abc">ABC text</string>
+    <string name="editor_format_hint_mei">Music Encoding Initiative (XML)</string>
+    <string name="editor_format_hint_musescore">MuseScore score (import only)</string>
+    <string name="editor_format_hint_lilypond">LilyPond code (export only)</string>
+    <string name="editor_format_hint_pdf">Paginated A4 document, ready to print</string>
+    <string name="editor_format_hint_png">Image of the score</string>
+
+    <!-- Reader -->
+    <string name="reader_back">Back to the library</string>
+    <string name="reader_annotations_hidden">Annotations hidden</string>
+    <string name="reader_undo_annotation">Undo annotation</string>
+    <string name="reader_redo_annotation">Redo annotation</string>
+    <string name="reader_zoom_out">Zoom out</string>
+    <string name="reader_zoom_in">Zoom in</string>
+    <string name="reader_annotate">Annotate</string>
+    <string name="reader_retry">Changes were not saved. Retry</string>
+    <string name="reader_hide_annotations">Hide annotations</string>
+    <string name="reader_show_annotations">Show annotations</string>
+    <string name="reader_hint_text">Tap the page to write or a note to edit it.</string>
+    <string name="reader_hint_erase">Tap a stroke or text to erase it.</string>
+    <string name="reader_hint_pen">Draw on the page. Changes are saved automatically.</string>
+    <string name="reader_hint_scroll">Swipe vertically to scroll through the page.</string>
+    <string name="reader_annotation_title">Annotation · Measure %1$d</string>
+    <string name="reader_text_label">Text</string>
+    <string name="reader_exit_title">There are unsaved annotations</string>
+    <string name="reader_exit_body">If you leave now, the last changes will be lost.</string>
+    <string name="reader_exit_retry">Retry</string>
+    <string name="reader_exit_leave">Leave without saving</string>
+
+    <!-- Note names (for pitches and keys) -->
+    <string name="step_c">C</string>
+    <string name="step_d">D</string>
+    <string name="step_e">E</string>
+    <string name="step_f">F</string>
+    <string name="step_g">G</string>
+    <string name="step_a">A</string>
+    <string name="step_b">B</string>
+
+    <!-- Tools: accidentals -->
+    <string name="accidental_double_flat">Double flat</string>
+    <string name="accidental_flat">Flat</string>
+    <string name="accidental_natural">Natural</string>
+    <string name="accidental_sharp">Sharp</string>
+    <string name="accidental_double_sharp">Double sharp</string>
+
+    <!-- Home: staff line prefix -->
+    <string name="home_staff_letter">S</string>
+</resources>

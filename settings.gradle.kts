@@ -22,6 +22,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "MisPartiturasB"
+rootProject.name = "Clef"
 include(":app")
  
