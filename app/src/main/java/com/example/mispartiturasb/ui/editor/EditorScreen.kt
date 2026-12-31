@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -46,8 +47,8 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
-import androidx.compose.material.icons.outlined.Redo
-import androidx.compose.material.icons.outlined.Undo
+import androidx.compose.material.icons.automirrored.outlined.Redo
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -98,11 +99,14 @@ import com.example.mispartiturasb.core.model.NoteType
 import com.example.mispartiturasb.core.model.Rest
 import com.example.mispartiturasb.core.model.Score
 import com.example.mispartiturasb.core.model.ScoreElement
+import com.example.mispartiturasb.core.model.ScoreOps
+import com.example.mispartiturasb.core.model.ScorePosition
 import com.example.mispartiturasb.core.model.TimeSignature
 import com.example.mispartiturasb.core.model.effectiveAttributes
 import com.example.mispartiturasb.data.ScoreStore
 import com.example.mispartiturasb.render.ScoreImageExporter
 import com.example.mispartiturasb.ui.components.ActionPill
+import com.example.mispartiturasb.ui.components.ControlRow
 import com.example.mispartiturasb.ui.components.ConsoleLabel
 import com.example.mispartiturasb.ui.components.IconAction
 import kotlinx.coroutines.Dispatchers
@@ -156,8 +160,6 @@ fun EditorScreen(
             withContext(Dispatchers.IO) { runCatching { store.save(savedId, sc) } }
         }
     }
-
-    BackHandler { onExit(state.score) }
 
     // --- Aviso emergente que se desvanece
     LaunchedEffect(state.message) {
@@ -224,30 +226,41 @@ fun EditorScreen(
     var pendingStrokes by remember { mutableStateOf<List<Stroke>>(emptyList()) }
     val layoutHolder = remember { arrayOfNulls<ScoreLayout>(1) }
 
-    LaunchedEffect(pendingStrokes) {
-        if (pendingStrokes.isEmpty()) return@LaunchedEffect
-        delay(1200)
+    fun flushInk() {
+        if (pendingStrokes.isEmpty()) return
         val strokes = pendingStrokes
         pendingStrokes = emptyList()
         layoutHolder[0]?.let { commitInk(strokes, it, state) }
     }
 
-    LaunchedEffect(state.mode) {
-        if (state.mode != EditorMode.PENCIL && pendingStrokes.isNotEmpty()) {
-            val strokes = pendingStrokes
-            pendingStrokes = emptyList()
-            layoutHolder[0]?.let { commitInk(strokes, it, state) }
-        }
+    LaunchedEffect(pendingStrokes) {
+        if (pendingStrokes.isEmpty()) return@LaunchedEffect
+        delay(1200)
+        flushInk()
     }
+
+    fun finishEditing() {
+        flushInk()
+        onExit(state.score)
+    }
+    BackHandler { finishEditing() }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             EditorTopBar(
                 state = state,
-                onExit = { onExit(state.score) },
+                onExit = ::finishEditing,
+                hasInk = pendingStrokes.isNotEmpty(),
+                onUndo = {
+                    if (pendingStrokes.isNotEmpty()) pendingStrokes = pendingStrokes.dropLast(1)
+                    else state.undo()
+                },
                 menuOpen = menuOpen,
-                onMenuOpenChange = { menuOpen = it },
+                onMenuOpenChange = {
+                    if (it) flushInk()
+                    menuOpen = it
+                },
                 onExport = { showExport = true },
                 onDetails = { showDetails = true },
                 onSettings = { showSettings = true }
@@ -255,8 +268,12 @@ fun EditorScreen(
         },
         bottomBar = {
             when (state.mode) {
-                EditorMode.EDIT -> EditConsole(state)
-                EditorMode.PENCIL -> PencilBar(state, onHelp = { showPencilHelp = true })
+                EditorMode.EDIT -> BoxWithConstraints {
+                    Box(Modifier.heightIn(max = maxHeight * 0.46f)) { EditConsole(state) }
+                }
+                EditorMode.PENCIL -> PencilBar(state, pendingStrokes.isNotEmpty(), ::flushInk) {
+                    showPencilHelp = true
+                }
                 EditorMode.READ -> Unit
             }
         }
@@ -280,7 +297,8 @@ fun EditorScreen(
                             leftMargin = 0.9f,
                             rightMargin = 0.9f,
                             staffGap = 6.8f,
-                            systemGap = 6.4f
+                            systemGap = 6.4f,
+                            minMeasureContent = 8f
                         )
                     )
                 }
@@ -292,9 +310,29 @@ fun EditorScreen(
                     selected = state.selected,
                     inkStrokes = pendingStrokes,
                     mode = state.mode,
+                    stamping = state.mode == EditorMode.PENCIL && (state.pencilMark != null || state.pencilSpan != null),
                     onTapAt = { x, y ->
                         val hit = layout.hitAt(x, y, 1.6f)
-                        if (hit != null) {
+                        val stamp = state.pencilMark
+                        if (state.mode == EditorMode.PENCIL && state.pencilSpan != null) {
+                            if (state.pencilSpan?.needsNote == true) {
+                                val ref = hit?.takeIf { it.draggable }?.ref
+                                val measure = ref?.let { state.score.parts[it.part].measures[it.measure] }
+                                val event = if (ref != null && measure != null) ScoreOps.timeline(measure).getOrNull(ref.index) else null
+                                if (ref == null || event == null) state.message = "Tocá una nota o un acorde"
+                                else state.placePencilEndpoint(PencilEndpoint(ref.part, ScorePosition(ref.measure, event.start), ref))
+                            } else {
+                                val box = layout.measureAtNearest(x, y)
+                                if (box == null || x !in box.x0..box.x1 || y !in box.staffTop - 2f..box.staffTop + 6f) {
+                                    state.message = "Tocá el compás donde va la dinámica"
+                                } else state.placePencilEndpoint(PencilEndpoint(
+                                    box.part, ScorePosition(box.measureIndex, InkInterpreter.tickAt(x, box))
+                                ))
+                            }
+                        } else if (state.mode == EditorMode.PENCIL && stamp != null) {
+                            if (hit?.draggable == true) state.toggleMark(stamp, hit.ref)
+                            else state.message = "Toca una nota o un acorde"
+                        } else if (hit != null) {
                             state.select(hit.ref)
                         } else {
                             // Tocar un hueco del pentagrama inserta la figura elegida en esa posición.
@@ -312,14 +350,21 @@ fun EditorScreen(
                     onNoteDrag = { drag ->
                         state.dragMove(drag.box, drag.ref, drag.downY, drag.upX, drag.upY)
                     },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize().padding(top = 64.dp)
                 )
             }
 
             // --- Selector de modo flotante (ahorra barra dedicada)
             ModeSwitch(
                 mode = state.mode,
-                onSelect = { state.mode = it },
+                onSelect = {
+                    if (it != state.mode) {
+                        flushInk()
+                        state.pencilMark = null
+                        state.choosePencilSpan(null)
+                    }
+                    state.mode = it
+                },
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 8.dp)
@@ -535,12 +580,14 @@ fun EditorScreen(
                         "• Redonda: óvalo hueco sin plica.\n" +
                             "• Blanca: óvalo hueco con plica.\n" +
                             "• Negra: cabeza rellena con plica.\n" +
-                            "• Corchea / semicorchea: añade 1 o 2 banderitas en la punta de la plica.\n" +
+                            "• Corchea, semicorchea o fusa: añade 1, 2 o 3 banderitas en la punta de la plica.\n" +
+                            "• Signos: elige uno y toca las notas para ponerlo o quitarlo. Vuelve a Dibujo para escribir.\n" +
+                            "• Alteración: elige una para la próxima nota. Listo reconoce los trazos sin esperar.\n" +
                             "• Silencios: barra horizontal arriba = redonda; barra al medio = blanca; zigzag alto = negra; zigzag más bajo = corchea.\n" +
                             "• Sostenido: dos verticales paralelas. Becuadro: dos verticales desplazadas. Bemol: vertical con una lazada pequeña abajo a la derecha.\n" +
                             "• Ligadura: dibuja un arco curvo y bajo que abarque las figuras que quieres ligar (de una a tres, seguidas).\n" +
                             "• Una alteración se aplica a la siguiente nota que dibujes.\n" +
-                            "• Las notas se añaden después de la última figura del compás (sin silencios en medio); los silencios se colocan donde los dibujes.\n" +
+                            "• Las notas y los silencios quedan donde los dibujes. Si ya hay una figura en ese lugar, dibujá en un hueco libre.\n" +
                             "• La altura se ajusta a la línea o espacio más cercano.\n" +
                             "• Dibuja cada figura con trazos grandes y haz una pausa breve entre figuras.\n" +
                             "• Toca y arrastra una nota (aquí o en Editar) para cambiar su altura y su posición dentro del compás.\n" +
@@ -560,6 +607,8 @@ fun EditorScreen(
 private fun EditorTopBar(
     state: EditorState,
     onExit: () -> Unit,
+    hasInk: Boolean,
+    onUndo: () -> Unit,
     menuOpen: Boolean,
     onMenuOpenChange: (Boolean) -> Unit,
     onExport: () -> Unit,
@@ -598,8 +647,9 @@ private fun EditorTopBar(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            IconAction(Icons.Outlined.Undo, "Deshacer", { state.undo() }, enabled = state.canUndo)
-            IconAction(Icons.Outlined.Redo, "Rehacer", { state.redo() }, enabled = state.canRedo)
+            IconAction(Icons.AutoMirrored.Outlined.Undo, if (hasInk) "Quitar último trazo" else "Deshacer",
+                onUndo, enabled = hasInk || state.canUndo)
+            IconAction(Icons.AutoMirrored.Outlined.Redo, "Rehacer", { state.redo() }, enabled = !hasInk && state.canRedo)
             Box {
                 IconAction(Icons.Default.MoreVert, "Más opciones", { onMenuOpenChange(true) })
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { onMenuOpenChange(false) }) {
@@ -666,7 +716,7 @@ private fun ModeSwitch(
             modifier = Modifier.padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            EditorMode.entries.forEach { m ->
+            listOf(EditorMode.EDIT, EditorMode.PENCIL).forEach { m ->
                 val selected = m == mode
                 val shape = RoundedCornerShape(20.dp)
                 Surface(
@@ -678,7 +728,7 @@ private fun ModeSwitch(
                         .clickable { onSelect(m) }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -701,8 +751,9 @@ private fun ModeSwitch(
 @Composable
 private fun EditConsole(state: EditorState) {
     val scheme = MaterialTheme.colorScheme
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(true) }
     val el = state.currentElement()
+    var inserting by remember(state.selected) { mutableStateOf(el == null) }
 
     // Al seleccionar una figura, la consola se despliega con sus controles.
     LaunchedEffect(state.selected) {
@@ -722,18 +773,18 @@ private fun EditConsole(state: EditorState) {
                     .padding(start = 14.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).clickable { expanded = !expanded }) {
                     Text(
-                        text = if (el != null) state.describeSelected() else "Consola de edición",
+                        text = if (el != null && !inserting) state.describeSelected() else "Insertar figura",
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (el != null)
-                            "Toca otra figura de la hoja para cambiarla"
+                        text = if (el != null && !inserting)
+                            "Toca otra figura para editarla"
                         else
-                            "Toca una figura para editarla o despliega para elegir qué insertar",
+                            "Toca un espacio libre del pentagrama",
                         style = MaterialTheme.typography.labelSmall,
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,
@@ -741,6 +792,12 @@ private fun EditConsole(state: EditorState) {
                     )
                 }
                 if (el != null) {
+                    ActionPill(if (inserting) "Editar" else "Insertar", onClick = {
+                        inserting = !inserting
+                        expanded = true
+                    })
+                }
+                if (el != null && !inserting) {
                     IconAction(
                         icon = Icons.Default.Delete,
                         contentDescription = "Borrar figura",
@@ -763,8 +820,8 @@ private fun EditConsole(state: EditorState) {
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (el != null) SelectionSection(state, el)
-                    InsertSection(state)
+                    if (el != null && !inserting) SelectionSection(state, el)
+                    else InsertSection(state)
                 }
             }
         }
@@ -804,19 +861,6 @@ private fun SelectionSection(state: EditorState, el: ScoreElement) {
             onClick = { state.convertSelectedToRest() },
             label = { Text("Silencio") }
         )
-        ConsoleLabel("Figura:")
-        listOf(
-            NoteType.WHOLE, NoteType.HALF, NoteType.QUARTER,
-            NoteType.EIGHTH, NoteType.SIXTEENTH, NoteType.THIRTY_SECOND
-        ).forEach { type ->
-            val fits = Duration(type).ticks <= measureTicks
-            FilterChip(
-                selected = curDuration.type == type,
-                enabled = fits,
-                onClick = { state.setDurationSelected(type) },
-                label = { Text(type.label) }
-            )
-        }
         ActionPill(
             label = if (curDuration.dots > 0) "Puntillo (" + "•".repeat(curDuration.dots) + ")" else "Puntillo",
             onClick = { state.toggleDotSelected() },
@@ -824,7 +868,15 @@ private fun SelectionSection(state: EditorState, el: ScoreElement) {
         )
     }
 
+    FigureTools(isRest, curDuration.type, measureTicks, state::setDurationSelected)
     if (isPitched) {
+        MarkTools(el.marks) { state.toggleMark(it) }
+        val curAlter = when (el) {
+            is Note -> el.pitch.alter
+            is Chord -> el.pitches.map { it.alter }.distinct().singleOrNull()
+            is Rest -> null
+        }
+        AccidentalTools(curAlter, state::setAlterSelected)
         // altura: alteraciones, desplazamiento y ligadura
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
@@ -833,22 +885,6 @@ private fun SelectionSection(state: EditorState, el: ScoreElement) {
             itemVerticalAlignment = Alignment.CenterVertically
         ) {
             ConsoleLabel("Altura:")
-            val curAlter = (el as? Note)?.pitch?.alter
-            FilterChip(
-                selected = curAlter == -1,
-                onClick = { state.setAlterSelected(-1) },
-                label = { Text("♭") }
-            )
-            FilterChip(
-                selected = curAlter == 0,
-                onClick = { state.setAlterSelected(0) },
-                label = { Text("♮") }
-            )
-            FilterChip(
-                selected = curAlter == 1,
-                onClick = { state.setAlterSelected(1) },
-                label = { Text("♯") }
-            )
             ActionPill("Subir", onClick = { state.transposeSelected(1) })
             ActionPill("Bajar", onClick = { state.transposeSelected(-1) })
             ActionPill("+8ª", onClick = { state.transposeSelected(7) })
@@ -898,14 +934,14 @@ private fun SelectionSection(state: EditorState, el: ScoreElement) {
         }
     }
 
-    // t uplet
+    // Grupos de valoración especial
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
         itemVerticalAlignment = Alignment.CenterVertically
     ) {
-        ConsoleLabel("T uplet:")
+        ConsoleLabel("Grupo irregular:")
         TUPLET_OPTIONS.forEach { (actual, normal) ->
             val selected = curDuration.actualNotes == actual && curDuration.normalNotes == normal
             ActionPill(
@@ -929,7 +965,6 @@ private fun InsertSection(state: EditorState) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
         itemVerticalAlignment = Alignment.CenterVertically
     ) {
-        ConsoleLabel("Al tocar un hueco:")
         FilterChip(
             selected = !state.newIsRest,
             onClick = { state.newIsRest = false },
@@ -940,29 +975,21 @@ private fun InsertSection(state: EditorState) {
             onClick = { state.newIsRest = true },
             label = { Text("Silencio") }
         )
-        listOf(
-            NoteType.WHOLE, NoteType.HALF, NoteType.QUARTER,
-            NoteType.EIGHTH, NoteType.SIXTEENTH
-        ).forEach { type ->
-            FilterChip(
-                selected = state.newFigureType == type,
-                onClick = { state.chooseNewFigureType(type) },
-                label = { Text(type.label) }
-            )
-        }
         ActionPill(
             label = if (state.newDots > 0) "Puntillo (" + "•".repeat(state.newDots) + ")" else "Puntillo",
             onClick = { state.toggleNewDot() },
             selected = state.newDots > 0
         )
     }
+    FigureTools(state.newIsRest, state.newFigureType, Int.MAX_VALUE, state::chooseNewFigureType)
 }
 
 // ---------------------------------------------------------------------- barra del lápiz
 
 @Composable
-private fun PencilBar(state: EditorState, onHelp: () -> Unit) {
+private fun PencilBar(state: EditorState, hasInk: Boolean, flushInk: () -> Unit, onHelp: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    var alterations by remember { mutableStateOf(false) }
     Surface(
         color = scheme.surfaceContainerLow,
         shadowElevation = 8.dp,
@@ -975,6 +1002,42 @@ private fun PencilBar(state: EditorState, onHelp: () -> Unit) {
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            ControlRow {
+                if (hasInk) ActionPill("Listo", onClick = flushInk, selected = true)
+                ActionPill("Dibujo", selected = state.pencilMark == null && state.pencilSpan == null && !alterations, onClick = {
+                    state.pencilMark = null
+                    state.choosePencilSpan(null)
+                    alterations = false
+                })
+                ActionPill("Alteración", selected = alterations, onClick = {
+                    flushInk()
+                    state.pencilMark = null
+                    state.choosePencilSpan(null)
+                    alterations = !alterations
+                })
+                ActionPill("Ayuda", onClick = onHelp)
+            }
+            if (alterations) {
+                AccidentalTools(state.pendingAlter) {
+                    flushInk()
+                    state.pendingAlter = it
+                    alterations = false
+                }
+            } else {
+                ControlRow {
+                    PencilSpan.entries.forEach { span ->
+                        ActionPill(span.label, selected = state.pencilSpan == span, onClick = {
+                            flushInk()
+                            state.choosePencilSpan(if (state.pencilSpan == span) null else span)
+                        })
+                    }
+                }
+                MarkTools(setOfNotNull(state.pencilMark)) {
+                    flushInk()
+                    state.choosePencilSpan(null)
+                    state.pencilMark = if (state.pencilMark == it) null else it
+                }
+            }
             state.pendingAlter?.let { alter ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Surface(
@@ -1005,12 +1068,20 @@ private fun PencilBar(state: EditorState, onHelp: () -> Unit) {
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Dibuja con un dedo; dos dedos desplazan la hoja.",
+                    text = when {
+                        alterations -> "Elige la alteración de la próxima nota."
+                        state.pencilSpan != null -> {
+                            val point = if (state.pencilStart == null) "el inicio" else "el final"
+                            val place = if (state.pencilSpan?.needsNote == true) "en una nota o acorde" else "en el compás"
+                            "${state.pencilSpan?.label}: tocá $point $place."
+                        }
+                        state.pencilMark != null -> "${state.pencilMark?.label}: toca una nota para poner o quitar el signo."
+                        else -> "Dibuja o elige un signo. Desliza la fila para ver más."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f)
                 )
-                ActionPill(label = "¿Cómo dibujar?", onClick = onHelp)
             }
         }
     }
@@ -1060,9 +1131,9 @@ private fun commitInk(strokes: List<Stroke>, layout: ScoreLayout, state: EditorS
     var pending = state.pendingAlter
     var lastRef: ElementRef? = state.selected
     val messages = ArrayList<String>()
-    // Los arcos se resuelven al final con TODAS las cajas de su parte: un arco puede
-    // empezar en el último compás y terminar en el primero del siguiente.
-    val pendingTies = ArrayList<Pair<Int, Pair<Float, Float>>>()
+    // Un arco libre puede cruzar barras, pero su coordenada X solo identifica
+    // compases de la fila donde fue dibujado.
+    val pendingTies = ArrayList<Pair<MeasureBox, Pair<Float, Float>>>()
     for (group in StrokeGrouper.group(strokes)) {
         val cx = (group.minOf { it.minX } + group.maxOf { it.maxX }) / 2f
         val cy = (group.minOf { it.minY } + group.maxOf { it.maxY }) / 2f
@@ -1075,11 +1146,11 @@ private fun commitInk(strokes: List<Stroke>, layout: ScoreLayout, state: EditorS
         if (res.score != curScore) curScore = res.score
         pending = res.pendingAlter
         if (res.inserted) lastRef = res.ref
-        for (tie in res.ties) pendingTies.add(box.part to tie)
+        for (tie in res.ties) pendingTies.add(box to tie)
         if (res.message.isNotBlank()) messages.add(res.message)
     }
-    for ((part, tie) in pendingTies) {
-        val boxes = layout.measureBoxes.filter { it.part == part }
+    for ((origin, tie) in pendingTies) {
+        val boxes = layout.measureBoxes.filter { it.part == origin.part && it.staffTop == origin.staffTop }
         val (ns, ref) = InkInterpreter.applyTies(curScore, boxes, tie.first, tie.second)
         if (ref != null) {
             curScore = ns

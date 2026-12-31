@@ -13,6 +13,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
+enum class ThemeMode(val label: String) {
+    SYSTEM("Sistema"), LIGHT("Claro"), DARK("Oscuro")
+}
+
 private val LightColors = lightColorScheme(
     primary = Indigo40,
     onPrimary = PaperSurfaceLowest,

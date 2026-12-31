@@ -4,6 +4,7 @@ import com.example.mispartiturasb.core.model.Chord
 import com.example.mispartiturasb.core.model.Clef
 import com.example.mispartiturasb.core.model.Duration
 import com.example.mispartiturasb.core.model.ElementRef
+import com.example.mispartiturasb.core.model.Hairpin
 import com.example.mispartiturasb.core.model.KeySignature
 import com.example.mispartiturasb.core.model.Measure
 import com.example.mispartiturasb.core.model.MeasureAttributes
@@ -14,7 +15,9 @@ import com.example.mispartiturasb.core.model.Pitch
 import com.example.mispartiturasb.core.model.Rest
 import com.example.mispartiturasb.core.model.Score
 import com.example.mispartiturasb.core.model.ScoreElement
+import com.example.mispartiturasb.core.model.ScoreMark
 import com.example.mispartiturasb.core.model.ScoreOps
+import com.example.mispartiturasb.core.model.ScorePosition
 import com.example.mispartiturasb.core.model.Step
 import com.example.mispartiturasb.core.model.TICKS_PER_QUARTER
 import com.example.mispartiturasb.core.model.TimeSignature
@@ -146,6 +149,8 @@ object MusicXmlCodec : ScoreCodec {
             }
         }
         val state = PartState(partId.ifBlank { "P1" }, partName, staves)
+        val openHairpins = HashMap<Pair<Int, Int>, Pair<ScorePosition, Boolean>>()
+        val hairpins = HashMap<Int, MutableList<Hairpin>>()
         var measureIndex = 0
         for (measureEl in partEl.children("measure")) {
             for (s in 1..state.staffCount) accFor(state, measureIndex, s)
@@ -155,6 +160,23 @@ object MusicXmlCodec : ScoreCodec {
                 when (child.tagName) {
                     "attributes" -> handleAttributes(state, child, measureIndex)
                     "note" -> handleNote(state, child, measureIndex)
+                    "direction" -> {
+                        val staff = child.childText("staff")?.toIntOrNull() ?: 1
+                        val offset = child.childText("offset")?.toDoubleOrNull() ?: 0.0
+                        val tick = state.cursor + (offset * TICKS_PER_QUARTER / state.divisions).roundToInt()
+                        val position = ScorePosition(measureIndex, tick.coerceAtLeast(0))
+                        for (wedge in child.children("direction-type").flatMap { it.children("wedge") }) {
+                            val key = staff to (wedge.attribute("number").toIntOrNull() ?: 1)
+                            when (wedge.attribute("type")) {
+                                "crescendo" -> openHairpins[key] = position to true
+                                "diminuendo" -> openHairpins[key] = position to false
+                                "stop" -> openHairpins.remove(key)?.let { (start, cresc) ->
+                                    if (start < position) hairpins.getOrPut(staff) { ArrayList() }
+                                        .add(Hairpin(start, position, cresc))
+                                }
+                            }
+                        }
+                    }
                     "backup" -> {
                         val d = child.childText("duration")?.toDoubleOrNull() ?: 0.0
                         state.cursor -= (d * TICKS_PER_QUARTER / state.divisions).roundToInt()
@@ -178,7 +200,8 @@ object MusicXmlCodec : ScoreCodec {
                 id = if (state.staffCount == 1) state.id else "${state.id}_$staff",
                 name = if (state.staffCount == 1) state.name else "${state.name} ($staff)",
                 measures = measures,
-                clef = clef
+                clef = clef,
+                hairpins = hairpins[staff].orEmpty().sortedBy { it.start }
             )
         }
     }
@@ -262,8 +285,17 @@ object MusicXmlCodec : ScoreCodec {
         val tieStart = noteEl.children("tie").any { it.attribute("type") == "start" }
         val tieStop = noteEl.children("tie").any { it.attribute("type") == "stop" }
 
-        val element: ScoreElement = if (pitch == null) Rest(duration)
-        else Note(duration, pitch, tieToNext = tieStart)
+        val marks = noteEl.children("notations").flatMap { notation ->
+            ScoreMark.entries.filter { mark ->
+                val parent = if (mark.group.isEmpty()) notation else notation.child(mark.group)
+                parent?.child(mark.xml) != null
+            }
+        }.toSet()
+        val slurs = noteEl.children("notations").flatMap { it.children("slur") }
+        val slurStart = slurs.any { it.attribute("type") == "start" }
+        val slurStop = slurs.any { it.attribute("type") == "stop" }
+        val element: ScoreElement = if (pitch == null) Rest(duration, noteEl.attribute("id").startsWith("mpb-drawn-rest-"))
+        else Note(duration, pitch, tieStart, slurStart, slurStop, marks)
         val existing = acc.byStart[start]
         when {
             existing == null -> acc.byStart[start] = element
@@ -271,13 +303,16 @@ object MusicXmlCodec : ScoreCodec {
                 acc.byStart[start] = Chord(
                     duration,
                     listOf(existing.pitch, pitch).sortedBy { it.diatonic },
-                    existing.tieToNext || tieStart, existing.slurStart, existing.slurStop
+                    existing.tieToNext || tieStart, existing.slurStart || slurStart,
+                    existing.slurStop || slurStop, existing.marks + marks
                 )
             }
             pitch != null && existing is Rest && existing.ticks == duration.ticks -> acc.byStart[start] = element
             pitch != null && existing is Chord && existing.ticks == duration.ticks -> {
                 if (existing.pitches.none { it.diatonic == pitch.diatonic }) {
-                    acc.byStart[start] = existing.copy(pitches = (existing.pitches + pitch).sortedBy { it.diatonic })
+                    acc.byStart[start] = existing.copy(pitches = (existing.pitches + pitch).sortedBy { it.diatonic },
+                        marks = existing.marks + marks, slurStart = existing.slurStart || slurStart,
+                        slurStop = existing.slurStop || slurStop)
                 }
             }
             else -> Unit // otra voz solapada: se conserva el primer evento
@@ -385,6 +420,13 @@ object MusicXmlCodec : ScoreCodec {
         score.parts.forEachIndexed { pi, part ->
             sb.append("  <part id=\"").append(partId(pi)).append("\">\n")
             val attrs = part.effectiveAttributes()
+            val wedges = part.hairpins.filter {
+                it.start < it.end && it.start.measure in part.measures.indices && it.end.measure in part.measures.indices
+            }.flatMapIndexed { i, h ->
+                val number = i % 16 + 1
+                listOf(Triple(h.start, if (h.crescendo) "crescendo" else "diminuendo", number),
+                    Triple(h.end, "stop", number))
+            }.groupBy { it.first.measure }
             part.measures.forEachIndexed { mi, measure ->
                 val eff = attrs.getOrNull(mi)
                 val prev = attrs.getOrNull(mi - 1)
@@ -407,6 +449,13 @@ object MusicXmlCodec : ScoreCodec {
                     }
                     sb.append("      </attributes>\n")
                 }
+                for ((position, type, number) in wedges[mi].orEmpty().sortedWith(
+                    compareBy({ it.first.tick }, { it.second != "stop" })
+                )) {
+                    sb.append("      <direction placement=\"below\"><direction-type><wedge type=\"")
+                        .append(type).append("\" number=\"").append(number)
+                        .append("\"/></direction-type><offset>").append(position.tick).append("</offset></direction>\n")
+                }
                 for ((ei, el) in measure.elements.withIndex()) {
                     val tieStart = when (el) {
                         is Note -> el.tieToNext
@@ -415,10 +464,13 @@ object MusicXmlCodec : ScoreCodec {
                     }
                     val tieStop = ScoreOps.isTieStop(score, ElementRef(pi, mi, ei))
                     when (el) {
-                        is Rest -> appendNote(sb, null, el.duration, chord = false)
-                        is Note -> appendNote(sb, el.pitch, el.duration, chord = false, tieStart = tieStart, tieStop = tieStop)
+                        is Rest -> appendNote(sb, null, el.duration, chord = false,
+                            id = if (el.drawn) "mpb-drawn-rest-$pi-$mi-$ei" else null)
+                        is Note -> appendNote(sb, el.pitch, el.duration, chord = false, tieStart = tieStart,
+                            tieStop = tieStop, marks = el.marks, slurStart = el.slurStart, slurStop = el.slurStop)
                         is Chord -> el.pitches.forEachIndexed { k, pitch ->
-                            appendNote(sb, pitch, el.duration, chord = k > 0, tieStart = tieStart, tieStop = tieStop)
+                            appendNote(sb, pitch, el.duration, chord = k > 0, tieStart = tieStart,
+                                tieStop = tieStop, marks = el.marks, slurStart = el.slurStart, slurStop = el.slurStop)
                         }
                     }
                 }
@@ -451,9 +503,13 @@ object MusicXmlCodec : ScoreCodec {
         d: Duration,
         chord: Boolean,
         tieStart: Boolean = false,
-        tieStop: Boolean = false
+        tieStop: Boolean = false,
+        marks: Set<ScoreMark> = emptySet(),
+        slurStart: Boolean = false,
+        slurStop: Boolean = false,
+        id: String? = null
     ) {
-        sb.append("      <note>\n")
+        if (id == null) sb.append("      <note>\n") else sb.append("      <note id=\"$id\">\n")
         if (chord) sb.append("        <chord/>\n")
         if (pitch == null) {
             sb.append("        <rest/>\n")
@@ -473,6 +529,17 @@ object MusicXmlCodec : ScoreCodec {
         if (d.isTuplet) {
             sb.append("        <time-modification><actual-notes>").append(d.actualNotes)
                 .append("</actual-notes><normal-notes>").append(d.normalNotes).append("</normal-notes></time-modification>\n")
+        }
+        if (!chord && (marks.isNotEmpty() || slurStart || slurStop)) {
+            sb.append("        <notations>")
+            if (slurStop) sb.append("<slur type=\"stop\" number=\"1\"/>")
+            if (slurStart) sb.append("<slur type=\"start\" number=\"1\"/>")
+            for ((group, items) in marks.groupBy { it.group }) {
+                if (group.isNotEmpty()) sb.append("<$group>")
+                items.forEach { sb.append("<${it.xml}/>") }
+                if (group.isNotEmpty()) sb.append("</$group>")
+            }
+            sb.append("</notations>\n")
         }
         sb.append("      </note>\n")
     }

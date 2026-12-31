@@ -48,7 +48,8 @@ object ScoreCodecs {
     /** Codifica a un formato de texto/estructura (no PDF/PNG, que dependen de Android). */
     fun encode(score: Score, format: ScoreFormat): ByteArray {
         val codec = codecFor(format) ?: throw ScoreFormatException("El formato ${format.label} se exporta desde la capa de renderizado")
-        return codec.encode(score)
+        // MXL necesita el empaquetado ZIP; el códec genérico produce XML plano.
+        return if (format == ScoreFormat.MXL) MusicXmlCodec.encodeMxl(score) else codec.encode(score)
     }
 
     /** Detecta el formato de un archivo a partir de su nombre y de su contenido. */

@@ -9,6 +9,11 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
@@ -40,13 +46,14 @@ fun IconAction(
     enabled: Boolean = true,
     container: Color = Color.Transparent,
     tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    iconSize: Int = 22
+    iconSize: Int = 22,
+    buttonSize: Dp = 48.dp
 ) {
     IconButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
-            .size(42.dp)
+            .size(buttonSize)
             .background(container, CircleShape)
     ) {
         Icon(
@@ -71,20 +78,24 @@ fun ActionPill(
     val shape = RoundedCornerShape(10.dp)
     Surface(
         shape = shape,
-        color = if (selected) scheme.primaryContainer else scheme.surfaceContainerHigh,
-        contentColor = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        color = if (selected) scheme.primary else scheme.surfaceContainerHigh,
+        contentColor = if (selected) scheme.onPrimary else scheme.onSurfaceVariant,
         modifier = modifier
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .clip(shape)
-            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
+            .semantics { this.selected = selected }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            color = if (enabled) scheme.onSurfaceVariant else scheme.onSurface.copy(alpha = 0.38f),
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-        )
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = if (enabled) Color.Unspecified else scheme.onSurface.copy(alpha = 0.38f),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+            )
+        }
     }
 }
 

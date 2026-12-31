@@ -270,7 +270,7 @@ class HandwritingTest {
     }
 
     @Test
-    fun interpreter_appends_note_at_start_of_empty_measure() {
+    fun interpreter_places_a_note_in_the_middle_of_an_empty_measure() {
         val score = ScoreOps.normalize(Score.createDefault("Test", 2))
         val box = MeasureBox(
             part = 0, measureIndex = 0,
@@ -278,7 +278,7 @@ class HandwritingTest {
             staffTop = staffTop, ticksPerMeasure = 1920,
             clefBottomDiatonic = bottomDiatonic, key = KeySignature(0)
         )
-        val x = 22f // la posición horizontal ya NO determina el tiempo de las notas
+        val x = 22f
         val y = yOf(32)
         val strokes = listOf(filledHead(x, y, 0, 200), upStem(x, y, 220, 420))
         val res = InkInterpreter.interpret(score, strokes, box, null)
@@ -286,23 +286,19 @@ class HandwritingTest {
         assertNotNull(res.ref)
         assertEquals("Negra Sol4", res.message)
         val m = res.score.parts[0].measures[0]
-        // Compás vacío (solo silencio de relleno): la nota se añade en el tick 0 y lo sustituye.
-        assertTrue(m.elements.first() is Note)
+        assertEquals(960, ScoreOps.timeline(m).single { it.element is Note }.start)
         val notes = m.elements.filterIsInstance<Note>()
         assertEquals(1, notes.size)
         assertEquals(67, notes[0].pitch.midi)
         assertEquals(480, notes[0].ticks)
         // el compás sigue completo
         assertEquals(1920, m.elements.sumOf { it.ticks })
-        // el relleno restante (1440) queda unificado en una sola blanca con punto
-        assertEquals(2, m.elements.size)
-        assertTrue(m.elements[1] is com.example.mispartiturasb.core.model.Rest)
-        assertEquals(1440, m.elements[1].ticks)
+        assertEquals(listOf(960, 480, 480), m.elements.map { it.ticks })
         assertNull(res.pendingAlter)
     }
 
     @Test
-    fun drawn_notes_append_after_previous_notes_without_mid_rests() {
+    fun drawn_notes_keep_a_handwritten_rest_between_them() {
         val score = ScoreOps.normalize(Score.createDefault("Test", 2))
         val box = MeasureBox(
             part = 0, measureIndex = 0,
@@ -310,35 +306,34 @@ class HandwritingTest {
             staffTop = staffTop, ticksPerMeasure = 1920,
             clefBottomDiatonic = bottomDiatonic, key = KeySignature(0)
         )
-        // 1ª nota dibujada al inicio -> tick 0
         val y1 = yOf(32)
         val r1 = InkInterpreter.interpret(
             score, listOf(filledHead(8f, y1), upStem(8f, y1, 220, 420)), box, null
         )
         assertTrue(r1.inserted)
-        // 2ª nota dibujada lejos, casi al final del compás -> se añade DESPUÉS de la 1ª,
-        // sin crear silencios en el medio.
+        val rest = InkInterpreter.interpret(r1.score, listOf(zigzag(22f, staffTop + 1.4f, 2.2f)), box, null)
+        assertTrue(rest.inserted)
         val y2 = yOf(30)
         val r2 = InkInterpreter.interpret(
-            r1.score, listOf(filledHead(35f, y2), upStem(35f, y2, 220, 420)), box, null
+            rest.score, listOf(filledHead(35f, y2), upStem(35f, y2, 220, 420)), box, null
         )
         assertTrue(r2.inserted)
         val m = r2.score.parts[0].measures[0]
         assertEquals(1920, m.elements.sumOf { it.ticks })
         val notes = m.elements.filterIsInstance<Note>()
         assertEquals(2, notes.size)
-        // Negra (G4) + Negra (E4) pegadas, luego el silencio de relleno al final
         assertEquals(NoteType.QUARTER, notes[0].duration.type)
         assertEquals(67, notes[0].pitch.midi)
         assertEquals(64, notes[1].pitch.midi)
-        assertEquals(2, m.elements.filterIsInstance<Note>().size)
-        val restIdx = m.elements.indexOfFirst { it is com.example.mispartiturasb.core.model.Rest }
-        assertEquals(2, restIdx) // el silencio queda al final, nunca entre las notas
-        // las dos negras ocupan 960 ticks; el relleno restante (960) queda todo al final
-        val filler = m.elements.drop(restIdx)
-        assertTrue(filler.all { it is com.example.mispartiturasb.core.model.Rest })
-        assertEquals(1, filler.size) // un único silencio fusionado
-        assertEquals(960, filler.sumOf { it.ticks })
+        val timeline = ScoreOps.timeline(m)
+        assertEquals(listOf(240, 1440), timeline.filter { it.element is Note }.map { it.start })
+        val drawn = timeline.single { (it.element as? com.example.mispartiturasb.core.model.Rest)?.drawn == true }
+        assertEquals(960, drawn.start)
+        assertEquals(480, drawn.element.ticks)
+        val overlap = InkInterpreter.interpret(r2.score,
+            listOf(filledHead(22f, y2), upStem(22f, y2, 220, 420)), box, null)
+        assertFalse(overlap.inserted)
+        assertEquals(r2.score, overlap.score)
     }
 
     @Test
@@ -817,10 +812,12 @@ class HandwritingTest {
         val box = tieBox()
         val y = yOf(32)
         val strokes = listOf(
-            filledHead(10f, y, 0, 200), upStem(10f, y, 220, 420),
-            filledHead(20f, y, 500, 700), upStem(20f, y, 720, 920),
+            filledHead(box.contentX0, y, 0, 200), upStem(box.contentX0, y, 220, 420),
+            filledHead(box.contentX0 + (box.contentX1 - box.contentX0) / 4f, y, 500, 700),
+            upStem(box.contentX0 + (box.contentX1 - box.contentX0) / 4f, y, 720, 920),
             // Arco debajo del pentagrama: queda en su propio grupo (lejos de las cabezas).
-            handArc(8f, 22f, yBase = 4.6f, t0 = 1000, t1 = 1400)
+            handArc(box.contentX0, box.contentX0 + (box.contentX1 - box.contentX0) / 4f,
+                yBase = 4.6f, t0 = 1000, t1 = 1400)
         )
         val res = InkInterpreter.interpret(score, strokes, box, null)
         assertTrue(res.inserted)

@@ -1,5 +1,7 @@
 package com.example.mispartiturasb.core.engrave
 
+import com.example.mispartiturasb.core.model.ScoreMark
+
 /**
  * Métricas de los glifos SMuFL usados, tomadas de Bravura (Steinberg, SIL OFL 1.1).
  * Coordenadas en espacios de pentagrama; Y crece hacia arriba, con origen en la línea base
@@ -19,6 +21,18 @@ data class GlyphInfo(
 }
 
 object GlyphMetrics {
+    private val marks = mapOf(
+        ScoreMark.STACCATO to GlyphInfo('\uE4A2', 0f, 0f, 0.336f, 0.336f),
+        ScoreMark.TENUTO to GlyphInfo('\uE4A4', -0.004f, 0f, 1.352f, 0.192f),
+        ScoreMark.ACCENT to GlyphInfo('\uE4A0', 0f, 0.004f, 1.356f, 0.98f),
+        ScoreMark.MARCATO to GlyphInfo('\uE4AC', -0.004f, -0.004f, 0.94f, 1.012f),
+        ScoreMark.TRILL to GlyphInfo('\uE566', 0f, -0.04f, 2.084f, 1.56f),
+        ScoreMark.TURN to GlyphInfo('\uE567', 0f, 0f, 1.84f, 0.872f),
+        ScoreMark.FERMATA to GlyphInfo('\uE4C0', 0.012f, -0.012f, 2.42f, 1.316f)
+    )
+
+    fun mark(mark: ScoreMark): GlyphInfo = marks.getValue(mark)
+
     val G_CLEF = GlyphInfo('\uE050', 0.0f, -2.632f, 2.684f, 4.392f, 0.0f, 0.0f) // gClef 
     val F_CLEF = GlyphInfo('\uE062', -0.02f, -2.54f, 2.736f, 1.048f, 0.0f, 0.0f) // fClef 
     val C_CLEF = GlyphInfo('\uE05C', 0.0f, -2.024f, 2.796f, 2.024f, 0.0f, 0.0f) // cClef 

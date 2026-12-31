@@ -1,6 +1,11 @@
 package com.example.mispartiturasb.ui.editor
 
 import com.example.mispartiturasb.core.engrave.MeasureBox
+import com.example.mispartiturasb.core.engrave.GlyphMetrics
+import com.example.mispartiturasb.core.engrave.Prim
+import com.example.mispartiturasb.core.engrave.ScoreLayoutEngine
+import com.example.mispartiturasb.core.io.MusicXmlCodec
+import com.example.mispartiturasb.core.model.ScoreMark
 import com.example.mispartiturasb.core.model.Chord
 import com.example.mispartiturasb.core.model.Duration
 import com.example.mispartiturasb.core.model.ElementRef
@@ -11,6 +16,7 @@ import com.example.mispartiturasb.core.model.Pitch
 import com.example.mispartiturasb.core.model.Rest
 import com.example.mispartiturasb.core.model.Score
 import com.example.mispartiturasb.core.model.ScoreOps
+import com.example.mispartiturasb.core.model.ScorePosition
 import com.example.mispartiturasb.core.model.Step
 import com.example.mispartiturasb.core.model.effectiveAttributes
 import org.junit.Assert.assertEquals
@@ -21,6 +27,71 @@ import org.junit.Test
 
 class EditorStateTest {
 
+    @Test
+    fun pencil_hairpin_draws_across_systems_and_survives_musicxml() {
+        val state = EditorState(ScoreOps.normalize(Score.createDefault(measures = 3)))
+        state.choosePencilSpan(PencilSpan.CRESCENDO)
+        state.placePencilEndpoint(PencilEndpoint(0, ScorePosition(0, 480)))
+        assertFalse(state.canUndo)
+        state.placePencilEndpoint(PencilEndpoint(0, ScorePosition(2, 960)))
+        val h = state.score.parts.single().hairpins.single()
+        assertEquals(ScorePosition(0, 480), h.start)
+        assertEquals(ScorePosition(2, 960), h.end)
+        val decoded = MusicXmlCodec.decode(MusicXmlCodec.encode(state.score), null)
+        assertEquals(listOf(h), decoded.parts.single().hairpins)
+        val params = ScoreLayoutEngine.Params(pageWidth = 20f, minMeasureContent = 8f)
+        val layout = ScoreLayoutEngine.layout(decoded, params)
+        assertEquals(3, layout.systems.size)
+        val strokes = layout.prims.filterIsInstance<Prim.Stroke>().filter { it.width == 0.12f && it.x1 != it.x2 }
+        assertEquals(6, strokes.size)
+        state.undo()
+        assertTrue(state.score.parts.single().hairpins.isEmpty())
+    }
+
+    @Test
+    fun pencil_slur_spans_different_pitches_and_an_explicit_rest() {
+        val d = Duration(NoteType.QUARTER)
+        var score = Score.createDefault(measures = 1)
+        score = ScoreOps.putElement(score, 0, 0, 0, Note(d, Pitch(Step.C, 4))).first
+        score = ScoreOps.putElement(score, 0, 0, 480, Rest(d, drawn = true)).first
+        score = ScoreOps.putElement(score, 0, 0, 960, Note(d, Pitch(Step.D, 4))).first
+        val state = EditorState(score)
+        val a = PencilEndpoint(0, ScorePosition(0, 0), ElementRef(0, 0, 0))
+        val b = PencilEndpoint(0, ScorePosition(0, 960), ElementRef(0, 0, 2))
+        state.choosePencilSpan(PencilSpan.TIE)
+        state.placePencilEndpoint(a)
+        state.placePencilEndpoint(b)
+        assertEquals(score, state.score)
+        state.choosePencilSpan(PencilSpan.SLUR)
+        state.placePencilEndpoint(a)
+        state.placePencilEndpoint(b)
+        val decoded = MusicXmlCodec.decode(MusicXmlCodec.encode(state.score), null)
+        val elements = decoded.parts.single().measures.single().elements
+        assertTrue((elements[0] as Note).slurStart)
+        assertTrue((elements[1] as Rest).drawn)
+        assertTrue((elements[2] as Note).slurStop)
+        val layout = ScoreLayoutEngine.layout(decoded, ScoreLayoutEngine.Params(pageWidth = 40f))
+        assertEquals(1, layout.prims.filterIsInstance<Prim.Curve>().size)
+        state.undo()
+        assertEquals(score, state.score)
+    }
+
+    @Test
+    fun pencil_duration_tie_connects_equal_adjacent_notes_and_can_be_removed() {
+        val note = Note(Duration(NoteType.QUARTER), Pitch(Step.C, 4))
+        val initial = ScoreOps.putElement(Score.createDefault(measures = 1), 0, 0, 0, note).first
+        val state = EditorState(ScoreOps.putElement(initial, 0, 0, 480, note).first)
+        val a = PencilEndpoint(0, ScorePosition(0, 0), ElementRef(0, 0, 0))
+        val b = PencilEndpoint(0, ScorePosition(0, 480), ElementRef(0, 0, 1))
+        state.choosePencilSpan(PencilSpan.TIE)
+        state.placePencilEndpoint(a)
+        state.placePencilEndpoint(b)
+        assertTrue(ScoreOps.isTieStop(state.score, b.note!!))
+        state.placePencilEndpoint(a)
+        state.placePencilEndpoint(b)
+        assertFalse(ScoreOps.isTieStop(state.score, b.note))
+    }
+
     private val box = MeasureBox(
         part = 0, measureIndex = 0,
         x0 = 4f, x1 = 40f, contentX0 = 4f, contentX1 = 40f,
@@ -30,6 +101,47 @@ class EditorStateTest {
 
     private fun freshState(): EditorState =
         EditorState(ScoreOps.normalize(Score.createDefault("Test", 1)))
+
+    @Test
+    fun stamp_and_selection_share_history_and_preserve_chord_marks() {
+        val state = freshState()
+        state.insertAt(box, 4f, 2f)
+        val ref = requireNotNull(state.selected)
+        state.select(null)
+        state.toggleMark(ScoreMark.ACCENT, ref)
+        state.toggleMark(ScoreMark.ACCENT)
+        assertTrue(state.currentElement()!!.marks.isEmpty())
+        state.undo()
+        assertEquals(setOf(ScoreMark.ACCENT), state.currentElement()!!.marks)
+        state.redo()
+        assertTrue(state.currentElement()!!.marks.isEmpty())
+        state.toggleMark(ScoreMark.TRILL)
+        state.addChordToneSelected()
+        assertEquals(setOf(ScoreMark.TRILL), (state.currentElement() as Chord).marks)
+        state.removeChordToneSelected(1)
+        assertEquals(setOf(ScoreMark.TRILL), (state.currentElement() as Note).marks)
+    }
+
+    @Test
+    fun musicxml_and_layout_keep_one_copy_of_each_mark_per_chord() {
+        val state = freshState()
+        state.insertAt(box, 4f, 2f)
+        state.addChordToneSelected()
+        ScoreMark.entries.forEach { state.toggleMark(it) }
+        val restored = MusicXmlCodec.decode(MusicXmlCodec.encode(state.score), "marks.musicxml")
+        val chord = restored.parts.first().measures.first().elements.filterIsInstance<Chord>().single()
+        assertEquals(ScoreMark.entries.toSet(), chord.marks)
+        val layout = ScoreLayoutEngine.layout(restored, ScoreLayoutEngine.Params(pageWidth = 60f))
+        val signs = ScoreMark.entries.map { mark ->
+            layout.prims.filterIsInstance<Prim.Glyph>().single { it.glyph == GlyphMetrics.mark(mark) }
+        }
+        var limit = layout.measureBoxes.first().staffTop
+        for (sign in signs) {
+            assertTrue(sign.y - sign.glyph.swy < limit)
+            limit = sign.y - sign.glyph.ney
+        }
+        assertTrue(limit > 0f)
+    }
 
     private fun totalTicks(state: EditorState, measure: Int = 0): Int =
         state.score.parts[0].measures[measure].elements.sumOf { it.ticks }

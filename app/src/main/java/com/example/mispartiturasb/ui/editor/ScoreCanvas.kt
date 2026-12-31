@@ -1,5 +1,7 @@
 package com.example.mispartiturasb.ui.editor
 
+import androidx.compose.foundation.gestures.detectTapGestures
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -9,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,6 +34,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import com.example.mispartiturasb.core.engrave.MeasureBox
 import com.example.mispartiturasb.core.engrave.ScoreLayout
 import com.example.mispartiturasb.core.handwriting.Stroke as InkStroke
@@ -37,8 +42,6 @@ import com.example.mispartiturasb.core.handwriting.StrokePoint
 import com.example.mispartiturasb.core.model.ElementRef
 import com.example.mispartiturasb.render.ScoreRenderer
 import com.example.mispartiturasb.render.ScoreStyle
-
-private val InkColor = Color(0xFF1565C0)
 
 /** Arrastre de una nota dentro de su compás: origen, compás y puntos inicial/final del toque. */
 data class NoteDrag(
@@ -72,16 +75,29 @@ fun ScorePaper(
     onTapAt: (Float, Float) -> Unit,
     onStrokeFinished: (InkStroke) -> Unit,
     onNoteDrag: (NoteDrag) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    stamping: Boolean = false,
+    paperOverlay: Modifier = Modifier,
+    minPaperHeight: Dp = 0.dp
 ) {
     val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val ink = colors.primary
+    val scoreStyle = remember(colors) {
+        ScoreStyle(
+            ink = colors.onSurface.toArgb(),
+            muted = colors.onSurfaceVariant.toArgb(),
+            accent = ink.toArgb(),
+            selectionFill = ink.copy(alpha = 0.22f).toArgb()
+        )
+    }
     val density = LocalDensity.current
     // Carga la tipografía musical Bravura una sola vez.
     remember(context) { ScoreRenderer.loadTypeface(context) }
 
     val ssPx = with(density) { ssDp.dp.toPx() }
     val slopPx = with(density) { 12.dp.toPx() }
-    val heightDp = with(density) { (layout.height * ssPx).toDp() }
+    val heightDp = maxOf((layout.height * ssDp).dp, minPaperHeight)
     val scrollState = rememberScrollState()
 
     val currentOnTap by rememberUpdatedState(onTapAt)
@@ -90,13 +106,15 @@ fun ScorePaper(
     var live by remember { mutableStateOf<List<StrokePoint>>(emptyList()) }
     var dragGhost by remember { mutableStateOf<DragGhost?>(null) }
 
-    LaunchedEffect(mode) {
-        if (mode != EditorMode.PENCIL) live = emptyList()
+    LaunchedEffect(mode, stamping) {
+        live = emptyList()
         dragGhost = null
     }
 
     val pointerModifier: Modifier = when (mode) {
-        EditorMode.PENCIL -> Modifier.pointerInput(ssPx, layout, slopPx) {
+        EditorMode.PENCIL -> if (stamping) Modifier.pointerInput(ssPx, layout) {
+            detectTapGestures { currentOnTap(it.x / ssPx, it.y / ssPx) }
+        } else Modifier.pointerInput(ssPx, layout, slopPx) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val downX = down.position.x
@@ -251,27 +269,28 @@ fun ScorePaper(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(heightDp)
+                .then(paperOverlay)
                 .then(pointerModifier)
         ) {
             drawIntoCanvas { canvas ->
-                canvas.nativeCanvas.drawColor(android.graphics.Color.WHITE)
+                canvas.nativeCanvas.drawColor(colors.surface.toArgb())
                 ScoreRenderer.draw(
                     canvas = canvas.nativeCanvas,
                     layout = layout,
                     staffSpacePx = ssPx,
-                    style = ScoreStyle(),
-                    selected = if (mode == EditorMode.EDIT) selected else null
+                    style = scoreStyle,
+                    selected = if (mode != EditorMode.READ) selected else null
                 )
             }
             val w = 2.1.dp.toPx()
-            for (s in inkStrokes) drawInk(s.points, ssPx, w)
-            if (live.size >= 2) drawInk(live, ssPx, w)
-            dragGhost?.let { drawDragGhost(it, ssPx) }
+            for (s in inkStrokes) drawInk(s.points, ssPx, w, ink)
+            if (live.size >= 2) drawInk(live, ssPx, w, ink)
+            dragGhost?.let { drawDragGhost(it, ssPx, ink) }
         }
     }
 }
 
-private fun DrawScope.drawInk(points: List<StrokePoint>, ssPx: Float, widthPx: Float) {
+private fun DrawScope.drawInk(points: List<StrokePoint>, ssPx: Float, widthPx: Float, ink: Color) {
     if (points.size < 2) return
     val path = Path()
     path.moveTo(points[0].x * ssPx, points[0].y * ssPx)
@@ -280,13 +299,13 @@ private fun DrawScope.drawInk(points: List<StrokePoint>, ssPx: Float, widthPx: F
     }
     drawPath(
         path = path,
-        color = InkColor,
+        color = ink,
         style = DrawStroke(width = widthPx, cap = StrokeCap.Round, join = StrokeJoin.Round)
     )
 }
 
 /** Cabeza fantasma (tamaño de una negra) en la posición del dedo durante un arrastre. */
-private fun DrawScope.drawDragGhost(ghost: DragGhost, ssPx: Float) {
+private fun DrawScope.drawDragGhost(ghost: DragGhost, ssPx: Float, ink: Color) {
     val hw = 0.59f * ssPx // mitad del ancho de la cabeza (1.18 unidades de espacio)
     val hh = 0.5f * ssPx  // mitad del alto (1.0 unidades de espacio)
     val rect = Rect(
@@ -296,10 +315,10 @@ private fun DrawScope.drawDragGhost(ghost: DragGhost, ssPx: Float) {
         bottom = ghost.y * ssPx + hh
     )
     val path = Path().apply { addOval(rect) }
-    drawPath(path = path, color = InkColor.copy(alpha = 0.30f))
+    drawPath(path = path, color = ink.copy(alpha = 0.30f))
     drawPath(
         path = path,
-        color = InkColor.copy(alpha = 0.85f),
+        color = ink.copy(alpha = 0.85f),
         style = DrawStroke(width = 2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
     )
 }

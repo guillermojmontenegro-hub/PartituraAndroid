@@ -145,7 +145,8 @@ object ScoreLayoutEngine {
         val leftMargin: Float = 0.7f,
         val rightMargin: Float = 0.7f,
         val staffGap: Float = 7f,
-        val systemGap: Float = 6.5f
+        val systemGap: Float = 6.5f,
+        val minMeasureContent: Float = MIN_CONTENT
     )
 
     private class Prefix(
@@ -260,7 +261,7 @@ object ScoreLayoutEngine {
         val minWidths = FloatArray(measureCount)
         for (mi in 0 until measureCount) {
             val n = parts.maxOf { p -> p.measures.getOrNull(mi)?.elements?.size ?: 0 }
-            val content = maxOf(MIN_CONTENT, n * ELEM_SPACE)
+            val content = maxOf(params.minMeasureContent, n * ELEM_SPACE)
             var w = PAD_LEFT + PAD_RIGHT + content
             if (mi > 0) {
                 if (clefChanged(mi)) w += CLEF_ADVANCE
@@ -302,9 +303,26 @@ object ScoreLayoutEngine {
             val measureAvail = available - prefixFirst
             val scale = if (sumMin <= 0f) 1f else (measureAvail / sumMin).coerceIn(0.9f, 1.8f)
 
-            val staffTops = FloatArray(partCount) { p -> sysTop + p * (STAFF_HEIGHT + params.staffGap) }
+            val below = FloatArray(partCount) { p ->
+                if (parts[p].hairpins.any { it.start.measure <= sys.last() && it.end.measure >= firstMi }) 1.6f else 0f
+            }
+            var nextTop = sysTop
+            val staffTops = FloatArray(partCount) { p ->
+                var clearance = 0f
+                for (mi in sys) {
+                    val bottom = attrsByPart[p][mi].clef.bottomLineDiatonic
+                    for (el in parts[p].measures.getOrNull(mi)?.elements.orEmpty()) {
+                        if (el.marks.isEmpty()) continue
+                        clearance = maxOf(clearance, placeMarks(el, bottom))
+                    }
+                }
+                val top = nextTop + (clearance - 2f).coerceAtLeast(0f)
+                nextTop = top + STAFF_HEIGHT + below[p] + params.staffGap
+                top
+            }
             val sysBottom = staffTops.last() + STAFF_HEIGHT
-            systemBoxes.add(SystemBox(sysTop, sysBottom))
+            // Incluye la reserva de signos en el inicio de página del PDF.
+            systemBoxes.add(SystemBox(sysTop, sysBottom + below.last()))
 
             // Líneas de pentagrama
             val lineX = params.leftMargin
@@ -387,11 +405,12 @@ object ScoreLayoutEngine {
             for (p in 0 until partCount) {
                 prims.add(Prim.StaffLines(lineX, staffTops[p], lineW))
             }
-            sysTop = sysBottom + params.systemGap
+            sysTop = sysBottom + below.last() + params.systemGap
         }
 
         // ---- Ligaduras: curvas bézier entre figuras ligadas (pasada final sobre las cajas)
         addTieCurves(prims, score, measureBoxes, parts)
+        addRanges(score, measureBoxes, hits, prims)
 
         val height = sysTop - params.systemGap + 1.5f
         return ScoreLayout(
@@ -402,6 +421,49 @@ object ScoreLayoutEngine {
             measureBoxes = measureBoxes,
             systems = systemBoxes
         )
+    }
+
+    private fun addRanges(
+        score: Score, boxes: List<MeasureBox>, hits: List<HitTarget>, prims: MutableList<Prim>
+    ) {
+        val byRef = hits.associateBy { it.ref }
+        for ((pi, part) in score.parts.withIndex()) {
+            val rows = boxes.filter { it.part == pi }.groupBy { it.staffTop }.values
+            fun segments(start: Int, end: Int) = rows.mapNotNull { row ->
+                val covered = row.filter { it.measureIndex in start..end }
+                if (covered.isEmpty()) null else covered.first() to covered.last()
+            }
+            fun xAt(box: MeasureBox, tick: Int) = box.contentX0 +
+                (box.contentX1 - box.contentX0) * (tick.toFloat() / box.ticksPerMeasure).coerceIn(0f, 1f)
+            for (h in part.hairpins) {
+                if (h.start.measure !in part.measures.indices || h.end.measure !in part.measures.indices) continue
+                for ((first, last) in segments(h.start.measure, h.end.measure)) {
+                    val x0 = if (first.measureIndex == h.start.measure) xAt(first, h.start.tick) else first.contentX0
+                    val x1 = if (last.measureIndex == h.end.measure) xAt(last, h.end.tick) else last.x1 - 0.2f
+                    if (x1 <= x0) continue
+                    val y = first.staffTop + STAFF_HEIGHT + 0.9f
+                    val a = if (h.crescendo) (if (first.measureIndex == h.start.measure) 0f else 0.35f) else 0.6f
+                    val b = if (!h.crescendo) (if (last.measureIndex == h.end.measure) 0f else 0.35f) else 0.6f
+                    prims.add(Prim.Stroke(x0, y - a, x1, y - b, 0.12f))
+                    prims.add(Prim.Stroke(x0, y + a, x1, y + b, 0.12f))
+                }
+            }
+            for ((start, end) in ScoreOps.slurRanges(part, pi)) {
+                val origin = byRef[start] ?: continue
+                val target = byRef[end] ?: continue
+                for ((first, last) in segments(start.measure, end.measure)) {
+                    val from = first.measureIndex == start.measure
+                    val to = last.measureIndex == end.measure
+                    val x0 = if (from) origin.centerX else first.contentX0
+                    val x1 = if (to) target.centerX else last.x1 - 0.25f
+                    if (x1 <= x0) continue
+                    val y = first.staffTop - 0.45f
+                    tieCurve(prims,
+                        Triple(x0, if (from) minOf(y, origin.y - 0.35f) else y, -1f),
+                        Triple(x1, if (to) minOf(y, target.y - 0.35f) else y, -1f))
+                }
+            }
+        }
     }
 
     private fun drawClef(ctx: Ctx, clef: Clef, x: Float, staffTop: Float) {
@@ -464,8 +526,8 @@ object ScoreLayoutEngine {
             val ref = ElementRef(partIdx, measureIdx, elIdx)
             when (el) {
                 is Rest -> drawRest(ctx, x, el.duration, staffTop, ref)
-                is Note -> drawNoteGroup(ctx, x, listOf(el.pitch), el.duration, staffTop, bottomDiatonic, key, accState, ref)
-                is Chord -> drawNoteGroup(ctx, x, el.pitches, el.duration, staffTop, bottomDiatonic, key, accState, ref)
+                is Note -> drawNoteGroup(ctx, x, listOf(el.pitch), el, staffTop, bottomDiatonic, key, accState, ref)
+                is Chord -> drawNoteGroup(ctx, x, el.pitches, el, staffTop, bottomDiatonic, key, accState, ref)
             }
             startTick += el.ticks
         }
@@ -494,17 +556,40 @@ object ScoreLayoutEngine {
         ctx.hits.add(HitTarget(ref, left, top, right - left, bottom - top))
     }
 
+    // La medición y el dibujo comparten los mismos límites de cabeza, plica y signos.
+    private fun placeMarks(
+        el: ScoreElement, bottom: Int, draw: (GlyphInfo, Float) -> Unit = { _, _ -> }
+    ): Float {
+        val pitches = when (el) {
+            is Note -> listOf(el.pitch)
+            is Chord -> el.pitches
+            is Rest -> return 0f
+        }
+        val highest = (pitches.maxOf { it.diatonic } - bottom) / 2f
+        val stemUp = el.duration.type !in listOf(NoteType.WHOLE, NoteType.BREVE) &&
+            pitches.map { it.diatonic }.average() < bottom + 4
+        var above = maxOf(0f, highest - STAFF_HEIGHT + if (stemUp) 3.7f else 0.8f)
+        for (mark in el.marks.sortedBy { it.ordinal }) {
+            val glyph = GlyphMetrics.mark(mark)
+            above += 0.38f
+            draw(glyph, above + glyph.swy)
+            above += glyph.height
+        }
+        return above
+    }
+
     private fun drawNoteGroup(
         ctx: Ctx,
         x: Float,
         rawPitches: List<Pitch>,
-        duration: Duration,
+        el: ScoreElement,
         staffTop: Float,
         bottomDiatonic: Int,
         key: KeySignature,
         accState: MutableMap<Int, Int>,
         ref: ElementRef
     ) {
+        val duration = el.duration
         val pitches = rawPitches.sortedBy { it.diatonic }
         val steps = pitches.map { it.diatonic - bottomDiatonic }
         val yUps = steps.map { it / 2f }
@@ -518,6 +603,11 @@ object ScoreLayoutEngine {
             else -> GlyphMetrics.NOTEHEAD_BLACK
         }
         val headWidth = headGlyph.nex - headGlyph.swx
+        if (el.marks.isNotEmpty()) {
+            placeMarks(el, bottomDiatonic) { glyph, offset ->
+                ctx.glyph(glyph, x + (headWidth - glyph.width) / 2f - glyph.swx, staffTop - offset)
+            }
+        }
 
         // --- Alteraciones (a la izquierda de la cabeza)
         var accColRight = x - 0.25f

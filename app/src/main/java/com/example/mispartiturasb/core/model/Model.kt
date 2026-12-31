@@ -151,7 +151,18 @@ data class Duration(
     }
 }
 
+enum class ScoreMark(val label: String, val xml: String, val group: String) {
+    STACCATO("Staccato", "staccato", "articulations"),
+    TENUTO("Tenuto", "tenuto", "articulations"),
+    ACCENT("Acento", "accent", "articulations"),
+    MARCATO("Marcato", "strong-accent", "articulations"),
+    TRILL("Trino", "trill-mark", "ornaments"),
+    TURN("Grupeto", "turn", "ornaments"),
+    FERMATA("Calderón", "fermata", "")
+}
+
 sealed interface ScoreElement {
+    val marks: Set<ScoreMark> get() = emptySet()
     val duration: Duration
     val ticks: Int get() = duration.ticks
 }
@@ -161,7 +172,8 @@ data class Note(
     val pitch: Pitch,
     val tieToNext: Boolean = false,
     val slurStart: Boolean = false,
-    val slurStop: Boolean = false
+    val slurStop: Boolean = false,
+    override val marks: Set<ScoreMark> = emptySet()
 ) : ScoreElement
 
 data class Chord(
@@ -169,13 +181,14 @@ data class Chord(
     val pitches: List<Pitch>,
     val tieToNext: Boolean = false,
     val slurStart: Boolean = false,
-    val slurStop: Boolean = false
+    val slurStop: Boolean = false,
+    override val marks: Set<ScoreMark> = emptySet()
 ) : ScoreElement {
     init {
         require(pitches.isNotEmpty()) { "Acorde vacío" }
     }
 }
-data class Rest(override val duration: Duration) : ScoreElement
+data class Rest(override val duration: Duration, val drawn: Boolean = false) : ScoreElement
 
 /** Referencia estable a un elemento dentro de una partitura. */
 data class ElementRef(val part: Int, val measure: Int, val index: Int)
@@ -260,8 +273,16 @@ data class Part(
     val id: String = "P1",
     val name: String = "Voz",
     val measures: List<Measure> = emptyList(),
-    val clef: Clef = Clef.TREBLE
+    val clef: Clef = Clef.TREBLE,
+    val hairpins: List<Hairpin> = emptyList()
 )
+
+data class ScorePosition(val measure: Int, val tick: Int) : Comparable<ScorePosition> {
+    override fun compareTo(other: ScorePosition): Int =
+        compareValuesBy(this, other, ScorePosition::measure, ScorePosition::tick)
+}
+
+data class Hairpin(val start: ScorePosition, val end: ScorePosition, val crescendo: Boolean)
 
 data class Score(
     val title: String = "Sin título",

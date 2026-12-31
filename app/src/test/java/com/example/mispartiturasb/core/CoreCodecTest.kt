@@ -104,6 +104,15 @@ class CoreCodecTest {
             score.parts[0].measures.flatMap { it.elements }.filterIsInstance<Note>().map { it.pitch.midi },
             back.parts[0].measures.flatMap { it.elements }.filterIsInstance<Note>().map { it.pitch.midi }
         )
+        // ScoreCodecs.encode debe producir un ZIP real para MXL (no XML plano).
+        val viaCodecs = ScoreCodecs.encode(score, ScoreFormat.MXL)
+        assertEquals('P'.code.toByte(), viaCodecs[0])
+        assertEquals('K'.code.toByte(), viaCodecs[1])
+        assertEquals(ScoreFormat.MXL, ScoreCodecs.detectImportFormat(viaCodecs, null))
+        assertEquals(
+            score.parts[0].measures.flatMap { it.elements }.filterIsInstance<Note>().map { it.pitch.midi },
+            ScoreCodecs.decode(viaCodecs, null).parts[0].measures.flatMap { it.elements }.filterIsInstance<Note>().map { it.pitch.midi }
+        )
     }
 
     @Test

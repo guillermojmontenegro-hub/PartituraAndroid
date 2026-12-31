@@ -1,6 +1,12 @@
 package com.example.mispartiturasb.data
 
 import android.content.Context
+import android.util.AtomicFile
+import com.example.mispartiturasb.core.model.ReadingNote
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import com.example.mispartiturasb.core.io.MusicXmlCodec
 import com.example.mispartiturasb.core.model.Score
 import java.io.File
@@ -53,8 +59,38 @@ class ScoreStore(context: Context) {
         return runCatching { MusicXmlCodec.decode(f.readBytes(), f.name) }.getOrNull()
     }
 
-    fun delete(id: String) {
-        File(dir, "$id.musicxml").delete()
+    private fun notesFile(id: String) = AtomicFile(File(dir, "$id.notes"))
+
+    suspend fun loadNotes(id: String): List<ReadingNote> = notesLock.withLock {
+        withContext(Dispatchers.IO) {
+            val file = notesFile(id)
+            if (!file.baseFile.exists() && !File(dir, "$id.notes.bak").exists()) emptyList()
+            else file.openRead().use(ReadingNotesCodec::read)
+        }
+    }
+
+    suspend fun saveNotes(id: String, notes: List<ReadingNote>) = notesLock.withLock {
+        withContext(Dispatchers.IO) {
+            check(File(dir, "$id.musicxml").exists())
+            val file = notesFile(id)
+            val output = file.startWrite()
+            try {
+                ReadingNotesCodec.write(notes, output)
+                file.finishWrite(output)
+            } catch (e: Throwable) {
+                file.failWrite(output)
+                throw e
+            }
+        }
+    }
+
+    suspend fun delete(id: String) = notesLock.withLock {
+        check(File(dir, "$id.musicxml").delete())
+        notesFile(id).delete()
+    }
+
+    private companion object {
+        val notesLock = Mutex()
     }
 
     private fun readTitle(f: File): String {

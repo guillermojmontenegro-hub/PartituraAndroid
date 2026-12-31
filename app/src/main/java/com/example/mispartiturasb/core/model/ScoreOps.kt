@@ -98,23 +98,24 @@ object ScoreOps {
      * con totales no representables (residuos de tuplets) se conservan tal cual.
      */
     private fun mergeRestRuns(elements: List<ScoreElement>): List<ScoreElement> {
+        fun filler(el: ScoreElement) = el is Rest && !el.drawn
         if (elements.size < 2) return elements
         var adjacent = false
         for (i in 1 until elements.size) {
-            if (elements[i] is Rest && elements[i - 1] is Rest) { adjacent = true; break }
+            if (filler(elements[i]) && filler(elements[i - 1])) { adjacent = true; break }
         }
         if (!adjacent) return elements
         val out = ArrayList<ScoreElement>(elements.size)
         var i = 0
         while (i < elements.size) {
-            if (elements[i] !is Rest) {
+            if (!filler(elements[i])) {
                 out.add(elements[i])
                 i++
                 continue
             }
             var j = i
             var total = 0
-            while (j < elements.size && elements[j] is Rest) {
+            while (j < elements.size && filler(elements[j])) {
                 total += elements[j].ticks
                 j++
             }
@@ -143,7 +144,7 @@ object ScoreOps {
             if (d <= 0 || ev.start < 0) continue
             if (d > ticks) continue // nunca cabe en un compás: se descarta
             var start = ev.start
-            val fillerRest = !ev.pinned && ev.element is Rest
+            val fillerRest = !ev.pinned && ev.element is Rest && !ev.element.drawn
             if (start < cursor) {
                 // un silencio de relleno tapado por otro evento simplemente desaparece
                 if (fillerRest) continue
@@ -372,7 +373,12 @@ object ScoreOps {
 
     /** Quita el último compás si hay más de uno. */
     fun removeLastMeasure(score: Score): Score = normalize(
-        score.copy(parts = score.parts.map { p -> if (p.measures.size > 1) p.copy(measures = p.measures.dropLast(1)) else p })
+        score.copy(parts = score.parts.map { p ->
+            if (p.measures.size > 1) p.copy(
+                measures = p.measures.dropLast(1),
+                hairpins = p.hairpins.filter { it.end.measure < p.measures.lastIndex }
+            ) else p
+        })
     )
 
     // ---- Atajos de edición de notas ----
@@ -455,6 +461,20 @@ object ScoreOps {
 
     // ---- Ligaduras ----
 
+    fun slurRanges(part: Part, partIndex: Int): List<Pair<ElementRef, ElementRef>> = buildList {
+        var start: ElementRef? = null
+        part.measures.forEachIndexed { mi, measure ->
+            measure.elements.forEachIndexed { ei, el ->
+                val ref = ElementRef(partIndex, mi, ei)
+                if ((el is Note && el.slurStop) || (el is Chord && el.slurStop)) {
+                    start?.let { add(it to ref) }
+                    start = null
+                }
+                if ((el is Note && el.slurStart) || (el is Chord && el.slurStart)) start = ref
+            }
+        }
+    }
+
     /**
      * Referencia a la siguiente nota/acorde [ref] en la línea temporal de la parte, solo si es
      * adyacente (siguiente elemento del mismo compás o primera figura del compás siguiente).
@@ -524,7 +544,7 @@ object ScoreOps {
                 is Note -> Chord(
                     el.duration,
                     (listOf(el.pitch, pitch)).sortedBy { it.diatonic },
-                    el.tieToNext, el.slurStart, el.slurStop
+                    el.tieToNext, el.slurStart, el.slurStop, el.marks
                 )
                 is Chord -> el.copy(
                     pitches = (el.pitches + pitch)
@@ -543,7 +563,7 @@ object ScoreOps {
                     val remaining = el.pitches.filterIndexed { i, _ -> i != index }
                     when (remaining.size) {
                         0 -> null
-                        1 -> Note(el.duration, remaining[0], el.tieToNext, el.slurStart, el.slurStop)
+                        1 -> Note(el.duration, remaining[0], el.tieToNext, el.slurStart, el.slurStop, el.marks)
                         else -> el.copy(pitches = remaining)
                     }
                 }

@@ -12,6 +12,7 @@ import com.example.mispartiturasb.core.model.Chord
 import com.example.mispartiturasb.core.model.Clef
 import com.example.mispartiturasb.core.model.Duration
 import com.example.mispartiturasb.core.model.ElementRef
+import com.example.mispartiturasb.core.model.Hairpin
 import com.example.mispartiturasb.core.model.KeySignature
 import com.example.mispartiturasb.core.model.Note
 import com.example.mispartiturasb.core.model.NoteType
@@ -19,7 +20,9 @@ import com.example.mispartiturasb.core.model.Pitch
 import com.example.mispartiturasb.core.model.Rest
 import com.example.mispartiturasb.core.model.Score
 import com.example.mispartiturasb.core.model.ScoreElement
+import com.example.mispartiturasb.core.model.ScoreMark
 import com.example.mispartiturasb.core.model.ScoreOps
+import com.example.mispartiturasb.core.model.ScorePosition
 import com.example.mispartiturasb.core.model.Step
 import com.example.mispartiturasb.core.model.TimeSignature
 import com.example.mispartiturasb.core.model.effectiveAttributes
@@ -34,13 +37,137 @@ enum class EditorMode(val label: String, val icon: ImageVector) {
 /** Participación de una figura seleccionada en una ligadura. */
 enum class TieState { NONE, START, STOP, BOTH }
 
+enum class PencilSpan(val label: String, val needsNote: Boolean = false) {
+    CRESCENDO("Crescendo <"), DIMINUENDO("Diminuendo >"),
+    SLUR("Ligadura de frase", true), TIE("Ligadura de duración", true)
+}
+
+data class PencilEndpoint(val part: Int, val position: ScorePosition, val note: ElementRef? = null)
+
 /** Estado de edición de una partitura: score inmutable + selección + historial deshacer/rehacer. */
 class EditorState(initial: Score) {
 
     var score by mutableStateOf(initial)
         private set
     var selected by mutableStateOf<ElementRef?>(null)
-    var mode by mutableStateOf(EditorMode.READ)
+    var mode by mutableStateOf(EditorMode.EDIT)
+    var pencilMark by mutableStateOf<ScoreMark?>(null)
+    var pencilSpan by mutableStateOf<PencilSpan?>(null)
+        private set
+    var pencilStart by mutableStateOf<PencilEndpoint?>(null)
+        private set
+
+    fun choosePencilSpan(span: PencilSpan?) {
+        pencilSpan = span
+        pencilStart = null
+        if (span != null) pencilMark = null
+    }
+
+    fun placePencilEndpoint(endpoint: PencilEndpoint) {
+        val tool = pencilSpan ?: return
+        val start = pencilStart
+        if (start == null) {
+            pencilStart = endpoint
+            endpoint.note?.let { select(it) }
+            return
+        }
+        if (start.part != endpoint.part || start.position >= endpoint.position) {
+            message = "Tocá un final posterior en el mismo pentagrama"
+            return
+        }
+        val part = score.parts[start.part]
+        val updated = when (tool) {
+            PencilSpan.CRESCENDO, PencilSpan.DIMINUENDO -> {
+                val h = Hairpin(start.position, endpoint.position, tool == PencilSpan.CRESCENDO)
+                if (h in part.hairpins) part.copy(hairpins = part.hairpins - h)
+                else if (part.hairpins.any { it.start < h.end && it.end > h.start }) {
+                    message = "Ya hay una dinámica en ese tramo"
+                    return
+                } else part.copy(hairpins = (part.hairpins + h).sortedBy { it.start })
+            }
+            PencilSpan.TIE -> {
+                val from = start.note ?: return
+                val target = endpoint.note ?: return
+                fun pitches(ref: ElementRef) = when (val el = ScoreOps.elementAt(score, ref)) {
+                    is Note -> setOf(el.pitch)
+                    is Chord -> el.pitches.toSet()
+                    else -> emptySet()
+                }
+                val sources = ArrayList<ElementRef>()
+                var current = from
+                while (current != target) {
+                    val next = ScoreOps.nextNoteRef(score, current)
+                    if (next == null || ScorePosition(next.measure, next.index) > ScorePosition(target.measure, target.index)
+                        || pitches(current) != pitches(next)) {
+                        message = "La ligadura de duración requiere figuras adyacentes de la misma altura"
+                        return
+                    }
+                    sources.add(current)
+                    current = next
+                }
+                val remove = sources.all { ScoreOps.elementAt(score, it)?.let(::outgoingTie) == true }
+                val targets = sources.groupBy({ it.measure }, { it.index }).mapValues { it.value.toSet() }
+                part.copy(measures = part.measures.mapIndexed { mi, measure ->
+                    val indices = targets[mi]
+                    if (indices == null) measure else measure.copy(elements = measure.elements.mapIndexed { i, el ->
+                        if (i !in indices) el else when (el) {
+                            is Note -> el.copy(tieToNext = !remove)
+                            is Chord -> el.copy(tieToNext = !remove)
+                            is Rest -> el
+                        }
+                    })
+                })
+            }
+            PencilSpan.SLUR -> {
+                val from = start.note ?: return
+                val target = endpoint.note ?: return
+                val offsets = ScoreOps.slurRanges(part, start.part)
+                val pair = from to target
+                val remove = pair in offsets
+                fun ElementRef.order() = ScorePosition(measure, index)
+                if (!remove && offsets.any { (a, b) -> a.order() < target.order() && b.order() > from.order() }) {
+                    message = "Ya hay una ligadura de frase en ese tramo"
+                    return
+                }
+                part.copy(measures = part.measures.mapIndexed { mi, measure ->
+                    if (mi != from.measure && mi != target.measure) measure else measure.copy(
+                        elements = measure.elements.mapIndexed { i, el ->
+                            val atStart = mi == from.measure && i == from.index
+                            val atEnd = mi == target.measure && i == target.index
+                            when (el) {
+                                is Note -> if (atStart || atEnd) el.copy(
+                                    slurStart = if (atStart) !remove else el.slurStart,
+                                    slurStop = if (atEnd) !remove else el.slurStop
+                                ) else el
+                                is Chord -> if (atStart || atEnd) el.copy(
+                                    slurStart = if (atStart) !remove else el.slurStart,
+                                    slurStop = if (atEnd) !remove else el.slurStop
+                                ) else el
+                                is Rest -> el
+                            }
+                        }
+                    )
+                })
+            }
+        }
+        pencilStart = null
+        recordChange(score.copy(parts = score.parts.mapIndexed { i, p -> if (i == start.part) updated else p }), endpoint.note)
+    }
+
+    fun toggleMark(mark: ScoreMark, ref: ElementRef? = selected) {
+        if (ref == null) return
+        val el = ScoreOps.elementAt(score, ref) ?: return
+        if (el is Rest) return
+        val marks = if (mark in el.marks) el.marks - mark else el.marks + mark
+        val (updated, target) = ScoreOps.updateElement(score, ref) {
+            when (it) {
+                is Note -> it.copy(marks = marks)
+                is Chord -> it.copy(marks = marks)
+                is Rest -> it
+            }
+        }
+        recordChange(updated, target)
+    }
     /** Alteración dibujada con el lápiz que se aplicará a la próxima nota. */
     var pendingAlter by mutableStateOf<Int?>(null)
     /** Figura elegida en Editar para insertar al tocar un hueco del pentagrama. */
@@ -75,6 +202,7 @@ class EditorState(initial: Score) {
         redoStack.clear()
         canUndo = true
         canRedo = false
+        pencilStart = null
         score = newScore
         selected = validRef(newScore, newRef)
         syncLastPitch()
@@ -82,6 +210,7 @@ class EditorState(initial: Score) {
 
     fun undo() {
         val prev = undoStack.removeLastOrNull() ?: return
+        pencilStart = null
         redoStack.add(score to selected)
         score = prev.first
         selected = validRef(prev.first, prev.second)
@@ -92,6 +221,7 @@ class EditorState(initial: Score) {
     }
 
     fun redo() {
+        pencilStart = null
         val next = redoStack.removeLastOrNull() ?: return
         undoStack.add(score to selected)
         score = next.first
