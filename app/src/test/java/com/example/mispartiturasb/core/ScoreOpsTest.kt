@@ -15,6 +15,7 @@ import com.example.mispartiturasb.core.model.Step
 import com.example.mispartiturasb.core.model.TimeSignature
 import com.example.mispartiturasb.core.model.effectiveAttributes
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -441,5 +442,79 @@ class ScoreOpsTest {
         val els = ScoreOps.normalize(s).parts[0].measures[0].elements
         // 80 no es representable con duraciones estándar: el tramo no se toca
         assertEquals(listOf(40, 40, 960, 480, 400), els.map { it.ticks })
+    }
+
+    // ---- Ligaduras ----
+
+    /** Compás con dos negras contiguas (Do4 en 0, Mi4 en 480) y relleno de blanca. */
+    private fun scoreWithTwoAdjacentNotes(): Score {
+        val q = Duration(NoteType.QUARTER)
+        var s = ScoreOps.normalize(Score.createDefault("Test", 1))
+        s = ScoreOps.putElement(s, 0, 0, 0, Note(q, Pitch(Step.C, 4))).first
+        s = ScoreOps.putElement(s, 0, 0, 480, Note(q, Pitch(Step.E, 4))).first
+        return s
+    }
+
+    @Test
+    fun toggle_tie_links_adjacent_notes_and_is_reversible() {
+        val s = scoreWithTwoAdjacentNotes()
+        val ref = com.example.mispartiturasb.core.model.ElementRef(0, 0, 0)
+        // La primera nota liga con la segunda (adyacente).
+        val (s1, _) = ScoreOps.toggleTie(s, ref)
+        assertTrue((ScoreOps.elementAt(s1, ref) as Note).tieToNext)
+        // La segunda figura recibe la ligadura: es un tie stop.
+        val second = com.example.mispartiturasb.core.model.ElementRef(0, 0, 1)
+        assertTrue(ScoreOps.isTieStop(s1, second))
+        // Deshacer: vuelve a estado normal.
+        val (s2, _) = ScoreOps.toggleTie(s1, ref)
+        assertFalse((ScoreOps.elementAt(s2, ref) as Note).tieToNext)
+        assertFalse(ScoreOps.isTieStop(s2, second))
+    }
+
+    @Test
+    fun tie_does_not_cross_a_rest() {
+        // Do4 en 0, silencio en 480, Mi4 en 960: no hay figura siguiente adyacente a la 1ª
+        // ni anterior a la 2ª, así que ninguna ligadura puede unirlas.
+        val q = Duration(NoteType.QUARTER)
+        var s = ScoreOps.normalize(Score.createDefault("Test", 1))
+        s = ScoreOps.putElement(s, 0, 0, 0, Note(q, Pitch(Step.C, 4))).first
+        s = ScoreOps.putElement(s, 0, 0, 960, Note(q, Pitch(Step.E, 4))).first
+        val first = com.example.mispartiturasb.core.model.ElementRef(0, 0, 0)
+        val second = com.example.mispartiturasb.core.model.ElementRef(0, 0, 2)
+        assertNull(ScoreOps.nextNoteRef(s, first))
+        assertNull(ScoreOps.prevNoteRef(s, second))
+        assertFalse(ScoreOps.isTieStop(s, second))
+    }
+
+    @Test
+    fun tie_can_cross_a_barline_between_last_and_first_note() {
+        // Compás 0: silencio + Mi4 blanca en 960 (última figura, sin relleno detrás).
+        // Compás 1: Sol4 negra en 0 (primera figura).
+        var s = ScoreOps.normalize(Score.createDefault("Test", 2))
+        s = ScoreOps.putElement(s, 0, 0, 960, Note(Duration(NoteType.HALF), Pitch(Step.E, 4))).first
+        s = ScoreOps.putElement(s, 0, 1, 0, Note(Duration(NoteType.QUARTER), Pitch(Step.G, 4))).first
+        val lastOfFirst = com.example.mispartiturasb.core.model.ElementRef(0, 0, 1)
+        val next = ScoreOps.nextNoteRef(s, lastOfFirst)
+        assertNotNull(next)
+        assertEquals(1, next!!.measure)
+        assertEquals(0, next.index)
+        val (s1, _) = ScoreOps.toggleTie(s, lastOfFirst)
+        assertTrue(ScoreOps.isTieStop(s1, next))
+    }
+
+    @Test
+    fun tie_on_a_chord_is_supported() {
+        val s = ScoreOps.normalize(Score.createDefault("Test", 1))
+        val half = Duration(NoteType.HALF)
+        var sc = ScoreOps.putElement(
+            s, 0, 0, 0,
+            Chord(half, listOf(Pitch(Step.C, 4), Pitch(Step.E, 4)))
+        ).first
+        sc = ScoreOps.putElement(sc, 0, 0, 960, Note(half, Pitch(Step.G, 4))).first
+        val ref = com.example.mispartiturasb.core.model.ElementRef(0, 0, 0)
+        val (s1, _) = ScoreOps.toggleTie(sc, ref)
+        val chord = ScoreOps.elementAt(s1, ref) as Chord
+        assertTrue(chord.tieToNext)
+        assertTrue(ScoreOps.isTieStop(s1, com.example.mispartiturasb.core.model.ElementRef(0, 0, 1)))
     }
 }

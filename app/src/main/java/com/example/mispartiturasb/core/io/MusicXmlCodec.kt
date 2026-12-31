@@ -3,6 +3,7 @@ package com.example.mispartiturasb.core.io
 import com.example.mispartiturasb.core.model.Chord
 import com.example.mispartiturasb.core.model.Clef
 import com.example.mispartiturasb.core.model.Duration
+import com.example.mispartiturasb.core.model.ElementRef
 import com.example.mispartiturasb.core.model.KeySignature
 import com.example.mispartiturasb.core.model.Measure
 import com.example.mispartiturasb.core.model.MeasureAttributes
@@ -129,6 +130,8 @@ object MusicXmlCodec : ScoreCodec {
         var cursor: Int = 0
         val lastStart = HashMap<Int, Int>()
         val measures = HashMap<Int, ArrayList<Acc>>()
+        /** Ubicación (compás, pentagrama, inicio) de la última nota con altura colocada. */
+        var lastPitched: Triple<Int, Int, Int>? = null
     }
 
     private fun parsePart(partEl: Element, partName: String, partId: String): List<Part> {
@@ -255,12 +258,21 @@ object MusicXmlCodec : ScoreCodec {
         if (!isChord) state.lastStart[staff] = start
         if (!isChord) state.cursor += advance
 
-        val element: ScoreElement = if (pitch == null) Rest(duration) else Note(duration, pitch)
+        // Ligaduras: <tie type="start"> sale de esta nota; <tie type="stop"> llega de la anterior.
+        val tieStart = noteEl.children("tie").any { it.attribute("type") == "start" }
+        val tieStop = noteEl.children("tie").any { it.attribute("type") == "stop" }
+
+        val element: ScoreElement = if (pitch == null) Rest(duration)
+        else Note(duration, pitch, tieToNext = tieStart)
         val existing = acc.byStart[start]
         when {
             existing == null -> acc.byStart[start] = element
             pitch != null && existing is Note && existing.ticks == duration.ticks -> {
-                acc.byStart[start] = Chord(duration, listOf(existing.pitch, pitch).sortedBy { it.diatonic })
+                acc.byStart[start] = Chord(
+                    duration,
+                    listOf(existing.pitch, pitch).sortedBy { it.diatonic },
+                    existing.tieToNext || tieStart, existing.slurStart, existing.slurStop
+                )
             }
             pitch != null && existing is Rest && existing.ticks == duration.ticks -> acc.byStart[start] = element
             pitch != null && existing is Chord && existing.ticks == duration.ticks -> {
@@ -269,6 +281,21 @@ object MusicXmlCodec : ScoreCodec {
                 }
             }
             else -> Unit // otra voz solapada: se conserva el primer evento
+        }
+        if (!isChord && pitch != null) {
+            if (tieStop) {
+                // La nota anterior (mismo pentagrama, posiblemente del compás previo) queda ligada a ésta.
+                val prev = state.lastPitched
+                if (prev != null && prev.second == staff) {
+                    val prevAcc = state.measures[prev.first]?.getOrNull(prev.second - 1)
+                    when (val prevEl = prevAcc?.byStart?.get(prev.third)) {
+                        is Note -> prevAcc!!.byStart[prev.third] = prevEl.copy(tieToNext = true)
+                        is Chord -> prevAcc!!.byStart[prev.third] = prevEl.copy(tieToNext = true)
+                        else -> Unit
+                    }
+                }
+            }
+            state.lastPitched = Triple(measureIndex, staff, start)
         }
     }
 
@@ -380,12 +407,18 @@ object MusicXmlCodec : ScoreCodec {
                     }
                     sb.append("      </attributes>\n")
                 }
-                for (el in measure.elements) {
+                for ((ei, el) in measure.elements.withIndex()) {
+                    val tieStart = when (el) {
+                        is Note -> el.tieToNext
+                        is Chord -> el.tieToNext
+                        else -> false
+                    }
+                    val tieStop = ScoreOps.isTieStop(score, ElementRef(pi, mi, ei))
                     when (el) {
                         is Rest -> appendNote(sb, null, el.duration, chord = false)
-                        is Note -> appendNote(sb, el.pitch, el.duration, chord = false)
+                        is Note -> appendNote(sb, el.pitch, el.duration, chord = false, tieStart = tieStart, tieStop = tieStop)
                         is Chord -> el.pitches.forEachIndexed { k, pitch ->
-                            appendNote(sb, pitch, el.duration, chord = k > 0)
+                            appendNote(sb, pitch, el.duration, chord = k > 0, tieStart = tieStart, tieStop = tieStop)
                         }
                     }
                 }
@@ -412,7 +445,14 @@ object MusicXmlCodec : ScoreCodec {
         sb.append("        <clef><sign>").append(sign).append("</sign><line>").append(line).append("</line></clef>\n")
     }
 
-    private fun appendNote(sb: StringBuilder, pitch: Pitch?, d: Duration, chord: Boolean) {
+    private fun appendNote(
+        sb: StringBuilder,
+        pitch: Pitch?,
+        d: Duration,
+        chord: Boolean,
+        tieStart: Boolean = false,
+        tieStop: Boolean = false
+    ) {
         sb.append("      <note>\n")
         if (chord) sb.append("        <chord/>\n")
         if (pitch == null) {
@@ -423,6 +463,10 @@ object MusicXmlCodec : ScoreCodec {
             sb.append("<octave>").append(pitch.octave).append("</octave></pitch>\n")
         }
         sb.append("        <duration>").append(d.ticks).append("</duration>\n")
+        // <tie> va justo después de <duration>; si la nota recibe y envía ligadura,
+        // la convención MusicXML es escribir primero el stop y luego el start.
+        if (tieStop) sb.append("        <tie type=\"stop\"/>\n")
+        if (tieStart) sb.append("        <tie type=\"start\"/>\n")
         sb.append("        <voice>1</voice>\n")
         sb.append("        <type>").append(typeName(d.type)).append("</type>\n")
         repeat(d.dots.coerceIn(0, 3)) { sb.append("        <dot/>\n") }

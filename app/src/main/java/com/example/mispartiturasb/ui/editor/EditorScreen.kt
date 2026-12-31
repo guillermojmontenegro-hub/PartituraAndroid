@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -78,6 +80,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.mispartiturasb.core.engrave.MeasureBox
 import com.example.mispartiturasb.core.engrave.ScoreLayout
 import com.example.mispartiturasb.core.engrave.ScoreLayoutEngine
 import com.example.mispartiturasb.core.handwriting.InkInterpreter
@@ -101,7 +104,6 @@ import com.example.mispartiturasb.data.ScoreStore
 import com.example.mispartiturasb.render.ScoreImageExporter
 import com.example.mispartiturasb.ui.components.ActionPill
 import com.example.mispartiturasb.ui.components.ConsoleLabel
-import com.example.mispartiturasb.ui.components.ControlRow
 import com.example.mispartiturasb.ui.components.IconAction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -296,7 +298,7 @@ fun EditorScreen(
                             state.select(hit.ref)
                         } else {
                             // Tocar un hueco del pentagrama inserta la figura elegida en esa posición.
-                            val box = layout.measureAt(0, x, y)
+                            val box = layout.measureAtNearest(x, y)
                             val onStaff = box != null &&
                                 x >= box.x0 && x <= box.x1 &&
                                 y >= box.staffTop - 2.2f && y <= box.staffTop + 6.2f
@@ -536,6 +538,7 @@ fun EditorScreen(
                             "• Corchea / semicorchea: añade 1 o 2 banderitas en la punta de la plica.\n" +
                             "• Silencios: barra horizontal arriba = redonda; barra al medio = blanca; zigzag alto = negra; zigzag más bajo = corchea.\n" +
                             "• Sostenido: dos verticales paralelas. Becuadro: dos verticales desplazadas. Bemol: vertical con una lazada pequeña abajo a la derecha.\n" +
+                            "• Ligadura: dibuja un arco curvo y bajo que abarque las figuras que quieres ligar (de una a tres, seguidas).\n" +
                             "• Una alteración se aplica a la siguiente nota que dibujes.\n" +
                             "• Las notas se añaden después de la última figura del compás (sin silencios en medio); los silencios se colocan donde los dibujes.\n" +
                             "• La altura se ajusta a la línea o espacio más cercano.\n" +
@@ -768,15 +771,28 @@ private fun EditConsole(state: EditorState) {
     }
 }
 
+/**
+ * Controles de la figura seleccionada agrupados en filas fluídas: los controles
+ * se envuelven en vez de esconderse tras un scroll horizontal, de modo que toda
+ * la edición es visible sin desplazamientos.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SelectionSection(state: EditorState, el: ScoreElement) {
     val isRest = el is Rest
     val isPitched = el is Note || el is Chord
     val curDuration: Duration = el.duration
     val measureTicks = state.selectedMeasureTicks()
+    val tieState = state.tieStateSelected()
+    val canTie = state.canToggleTieSelected()
 
-    // conversión nota / silencio
-    ControlRow {
+    // figura + puntillo: todo lo que cambia la duración de la figura
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically
+    ) {
         ConsoleLabel("Es:")
         FilterChip(
             selected = !isRest,
@@ -788,11 +804,34 @@ private fun SelectionSection(state: EditorState, el: ScoreElement) {
             onClick = { state.convertSelectedToRest() },
             label = { Text("Silencio") }
         )
+        ConsoleLabel("Figura:")
+        listOf(
+            NoteType.WHOLE, NoteType.HALF, NoteType.QUARTER,
+            NoteType.EIGHTH, NoteType.SIXTEENTH, NoteType.THIRTY_SECOND
+        ).forEach { type ->
+            val fits = Duration(type).ticks <= measureTicks
+            FilterChip(
+                selected = curDuration.type == type,
+                enabled = fits,
+                onClick = { state.setDurationSelected(type) },
+                label = { Text(type.label) }
+            )
+        }
+        ActionPill(
+            label = if (curDuration.dots > 0) "Puntillo (" + "•".repeat(curDuration.dots) + ")" else "Puntillo",
+            onClick = { state.toggleDotSelected() },
+            selected = curDuration.dots > 0
+        )
     }
 
     if (isPitched) {
-        // altura: alteraciones y desplazamiento
-        ControlRow {
+        // altura: alteraciones, desplazamiento y ligadura
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically
+        ) {
             ConsoleLabel("Altura:")
             val curAlter = (el as? Note)?.pitch?.alter
             FilterChip(
@@ -814,10 +853,27 @@ private fun SelectionSection(state: EditorState, el: ScoreElement) {
             ActionPill("Bajar", onClick = { state.transposeSelected(-1) })
             ActionPill("+8ª", onClick = { state.transposeSelected(7) })
             ActionPill("-8ª", onClick = { state.transposeSelected(-7) })
+            ConsoleLabel("Ligadura:")
+            ActionPill(
+                label = when (tieState) {
+                    TieState.NONE -> "Siguiente →"
+                    TieState.START -> "→ Ligada"
+                    TieState.STOP -> "← Ligada"
+                    TieState.BOTH -> "↔ Ligada"
+                },
+                onClick = { state.toggleTieSelected() },
+                enabled = canTie || tieState != TieState.NONE,
+                selected = tieState != TieState.NONE
+            )
         }
 
         // acordes
-        ControlRow {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically
+        ) {
             ConsoleLabel("Acorde:")
             when (el) {
                 is Note -> ActionPill(
@@ -842,30 +898,13 @@ private fun SelectionSection(state: EditorState, el: ScoreElement) {
         }
     }
 
-    // duración y puntillo
-    ControlRow {
-        ConsoleLabel("Figura:")
-        listOf(
-            NoteType.WHOLE, NoteType.HALF, NoteType.QUARTER,
-            NoteType.EIGHTH, NoteType.SIXTEENTH, NoteType.THIRTY_SECOND
-        ).forEach { type ->
-            val fits = Duration(type).ticks <= measureTicks
-            FilterChip(
-                selected = curDuration.type == type,
-                enabled = fits,
-                onClick = { state.setDurationSelected(type) },
-                label = { Text(type.label) }
-            )
-        }
-        ActionPill(
-            label = if (curDuration.dots > 0) "Puntillo (" + "•".repeat(curDuration.dots) + ")" else "Puntillo",
-            onClick = { state.toggleDotSelected() },
-            selected = curDuration.dots > 0
-        )
-    }
-
     // t uplet
-    ControlRow {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically
+    ) {
         ConsoleLabel("T uplet:")
         TUPLET_OPTIONS.forEach { (actual, normal) ->
             val selected = curDuration.actualNotes == actual && curDuration.normalNotes == normal
@@ -881,9 +920,15 @@ private fun SelectionSection(state: EditorState, el: ScoreElement) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InsertSection(state: EditorState) {
-    ControlRow {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically
+    ) {
         ConsoleLabel("Al tocar un hueco:")
         FilterChip(
             selected = !state.newIsRest,
@@ -1007,17 +1052,19 @@ private fun safeFileName(title: String): String {
 
 /**
  * Reconoce un lote de trazos y los inserta en la partitura.
- * Cada grupo de trazos se ubica en el compás sobre el que fue dibujado.
+ * Cada grupo de trazos se ubica en la línea y el compás sobre los que fue dibujado.
+ * Los arcos de ligadura se resuelven al final, cuando ya están todas las notas del lote.
  */
 private fun commitInk(strokes: List<Stroke>, layout: ScoreLayout, state: EditorState) {
     var curScore = state.score
     var pending = state.pendingAlter
     var lastRef: ElementRef? = state.selected
     val messages = ArrayList<String>()
+    val pendingTies = ArrayList<Pair<MeasureBox, Pair<Float, Float>>>()
     for (group in StrokeGrouper.group(strokes)) {
         val cx = (group.minOf { it.minX } + group.maxOf { it.maxX }) / 2f
         val cy = (group.minOf { it.minY } + group.maxOf { it.maxY }) / 2f
-        val box = layout.measureAt(0, cx, cy)
+        val box = layout.measureAtNearest(cx, cy)
         if (box == null) {
             messages.add("Dibuja dentro de un compás")
             continue
@@ -1026,7 +1073,18 @@ private fun commitInk(strokes: List<Stroke>, layout: ScoreLayout, state: EditorS
         if (res.score != curScore) curScore = res.score
         pending = res.pendingAlter
         if (res.inserted) lastRef = res.ref
+        for (tie in res.ties) pendingTies.add(box to tie)
         if (res.message.isNotBlank()) messages.add(res.message)
+    }
+    for ((box, tie) in pendingTies) {
+        val (ns, ref) = InkInterpreter.applyTies(curScore, box, tie.first, tie.second)
+        if (ref != null) {
+            curScore = ns
+            lastRef = ref
+            messages.add("Ligadura agregada")
+        } else {
+            messages.add("La ligadura no cayó sobre figuras para ligar")
+        }
     }
     val msg = if (messages.isEmpty()) "No reconocido. Prueba a dibujar más grande." else messages.joinToString(" · ")
     state.pencilResult(curScore, lastRef, pending, msg)

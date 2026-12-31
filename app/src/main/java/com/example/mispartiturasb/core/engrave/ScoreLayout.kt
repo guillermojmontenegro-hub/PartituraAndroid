@@ -115,6 +115,19 @@ data class ScoreLayout(
         return inRow.firstOrNull { x >= it.x0 && x <= it.x1 }
             ?: inRow.minByOrNull { if (x < it.x0) it.x0 - x else x - it.x1 }
     }
+
+    /**
+     * Igual que [measureAt] pero sin fijar parte: elige la fila de pentagrama más cercana
+     * a [y] y, dentro de ella, el compás que contiene [x]. Se usa para apuntar lápiz y
+     * toques en partituras con varias líneas (una fila por parte).
+     */
+    fun measureAtNearest(x: Float, y: Float): MeasureBox? {
+        if (measureBoxes.isEmpty()) return null
+        val row = measureBoxes.minByOrNull { kotlin.math.abs((it.staffTop + 2f) - y) } ?: return null
+        val inRow = measureBoxes.filter { it.staffTop == row.staffTop }
+        return inRow.firstOrNull { x >= it.x0 && x <= it.x1 }
+            ?: inRow.minByOrNull { if (x < it.x0) it.x0 - x else x - it.x1 }
+    }
 }
 
 object ScoreLayoutEngine {

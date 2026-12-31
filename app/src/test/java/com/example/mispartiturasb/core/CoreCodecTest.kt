@@ -18,6 +18,7 @@ import com.example.mispartiturasb.core.model.ScoreOps
 import com.example.mispartiturasb.core.model.Step
 import com.example.mispartiturasb.core.model.effectiveAttributes
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -290,5 +291,89 @@ class CoreCodecTest {
         assertEquals(ScoreFormat.ABC, ScoreCodecs.detectImportFormat(AbcCodec.encode(oda), null))
         assertEquals(ScoreFormat.MIDI, ScoreCodecs.detectImportFormat(MidiCodec.encode(oda), null))
         assertEquals(ScoreFormat.MEI, ScoreCodecs.detectImportFormat(MeiCodec.encode(oda), null))
+    }
+
+    // ------------------------------------------------------------------ ligaduras
+
+    /** Compás 4/4: Do4 ligada a Mi4, con relleno de una blanca. */
+    private fun scoreWithTie(): Score {
+        var s = ScoreOps.normalize(Score.createDefault("Ligadura", 1))
+        s = ScoreOps.putElement(s, 0, 0, 0, Note(Duration(NoteType.QUARTER), Pitch(Step.C, 4))).first
+        s = ScoreOps.putElement(s, 0, 0, 480, Note(Duration(NoteType.QUARTER), Pitch(Step.E, 4))).first
+        return ScoreOps.toggleTie(s, com.example.mispartiturasb.core.model.ElementRef(0, 0, 0)).first
+    }
+
+    /** Cadena Do4 - Mi4 - Sol4: la nota del medio recibe y envía ligadura. */
+    private fun scoreWithChainedTie(): Score {
+        var s = ScoreOps.normalize(Score.createDefault("Cadena", 1))
+        s = ScoreOps.putElement(s, 0, 0, 0, Note(Duration(NoteType.QUARTER), Pitch(Step.C, 4))).first
+        s = ScoreOps.putElement(s, 0, 0, 480, Note(Duration(NoteType.QUARTER), Pitch(Step.E, 4))).first
+        s = ScoreOps.putElement(s, 0, 0, 960, Note(Duration(NoteType.QUARTER), Pitch(Step.G, 4))).first
+        s = ScoreOps.toggleTie(s, com.example.mispartiturasb.core.model.ElementRef(0, 0, 0)).first
+        return ScoreOps.toggleTie(s, com.example.mispartiturasb.core.model.ElementRef(0, 0, 1)).first
+    }
+
+    @Test
+    fun musicxml_tie_roundtrip() {
+        val score = scoreWithTie()
+        val xml = MusicXmlCodec.encode(score)
+        val text = xml.toString(Charsets.UTF_8)
+        assertTrue(text.contains("<tie type=\"start\"/>"))
+        val back = MusicXmlCodec.decode(xml, "ligadura.musicxml")
+        val els = back.parts[0].measures[0].elements
+        assertEquals(3, els.size) // Do4, Mi4, blanca de relleno
+        assertTrue((els[0] as Note).tieToNext)
+        assertTrue(ScoreOps.isTieStop(back, com.example.mispartiturasb.core.model.ElementRef(0, 0, 1)))
+        assertFalse((els[1] as Note).tieToNext)
+    }
+
+    @Test
+    fun musicxml_chained_tie_roundtrip() {
+        val score = scoreWithChainedTie()
+        val xml = MusicXmlCodec.encode(score)
+        val text = xml.toString(Charsets.UTF_8)
+        // La nota intermedia recibe y envía: la convención MusicXML escribe stop antes de start.
+        val stopIdx = text.indexOf("<tie type=\"stop\"/>")
+        val lastStartIdx = text.lastIndexOf("<tie type=\"start\"/>")
+        assertTrue(stopIdx >= 0)
+        assertTrue(stopIdx < lastStartIdx)
+        val back = MusicXmlCodec.decode(xml, "cadena.musicxml")
+        val els = back.parts[0].measures[0].elements
+        assertEquals(4, els.size)
+        assertTrue((els[0] as Note).tieToNext) // Do4 -> Mi4
+        assertTrue((els[1] as Note).tieToNext) // Mi4 -> Sol4 (recibe y envía)
+        assertTrue(ScoreOps.isTieStop(back, com.example.mispartiturasb.core.model.ElementRef(0, 0, 2)))
+        assertFalse((els[2] as Note).tieToNext)
+    }
+
+    @Test
+    fun abc_export_marks_ties_with_hyphen() {
+        val abc = AbcCodec.encode(scoreWithTie())
+        val text = abc.toString(Charsets.UTF_8)
+        // El sufijo "-" va pegado al token de la figura origen (Do4 negra con L:1/8 = C2).
+        assertTrue(text.contains("C2- "))
+        // El decodificador de ABC ignora el marcador: el contenido musical no se rompe.
+        val back = AbcCodec.decode(abc, "ligadura.abc")
+        val els = back.parts[0].measures[0].elements
+        assertEquals(1920, els.sumOf { it.ticks })
+        assertFalse((els[0] as Note).tieToNext) // ABC: solo exportación de ligaduras
+    }
+
+    @Test
+    fun mei_export_uses_tie_attributes() {
+        val mei = MeiCodec.encode(scoreWithTie()).toString(Charsets.UTF_8)
+        assertTrue(mei.contains("tie=\"i\"")) // inicio
+        assertTrue(mei.contains("tie=\"t\"")) // fin
+        // Cadena: la figura intermedia encadena con tie="m".
+        val chained = MeiCodec.encode(scoreWithChainedTie()).toString(Charsets.UTF_8)
+        assertTrue(chained.contains("tie=\"m\""))
+    }
+
+    @Test
+    fun lilypond_export_appends_tilde_to_first_note_of_pair() {
+        val ly = LilyPondCodec.encode(scoreWithTie()).toString(Charsets.UTF_8)
+        // "~" sobre la primera nota de la ligadura (Do4 negra = c'4 en LilyPond).
+        assertTrue(ly.contains("c'4~"))
+        assertFalse(ly.contains("e'4~")) // la figura que recibe no lleva "~"
     }
 }

@@ -397,9 +397,9 @@ fun HomeScreen(
     if (showNewDialog) {
         NewScoreDialog(
             onDismiss = { showNewDialog = false },
-            onCreate = { title, composer, measures, ts, key, clef ->
+            onCreate = { title, composer, measures, ts, key, clefs ->
                 showNewDialog = false
-                val score = buildNewScore(title, composer, measures, ts, key, clef)
+                val score = buildNewScore(title, composer, measures, ts, key, clefs)
                 scope.launch {
                     val id = store.newId()
                     withContext(Dispatchers.IO) { runCatching { store.save(id, score) } }
@@ -546,14 +546,15 @@ private fun EmptyHint(text: String) {
 @Composable
 private fun NewScoreDialog(
     onDismiss: () -> Unit,
-    onCreate: (String, String, Int, TimeSignature, KeySignature, Clef) -> Unit
+    onCreate: (String, String, Int, TimeSignature, KeySignature, List<Clef>) -> Unit
 ) {
     var title by remember { mutableStateOf("") }
     var composer by remember { mutableStateOf("") }
     var measures by remember { mutableStateOf(8) }
     var time by remember { mutableStateOf(TimeSignature(4, 4)) }
     var key by remember { mutableStateOf(KeySignature(0)) }
-    var clef by remember { mutableStateOf(Clef.TREBLE) }
+    var staves by remember { mutableStateOf(1) }
+    var clefs by remember { mutableStateOf(listOf(Clef.TREBLE)) }
 
     val keyOptions = listOf(
         0 to "Do", 1 to "Sol", 2 to "Re", 3 to "La", 4 to "Mi", 5 to "Si", 6 to "Fa♯",
@@ -563,6 +564,21 @@ private fun NewScoreDialog(
         TimeSignature(4, 4), TimeSignature(3, 4), TimeSignature(2, 4),
         TimeSignature(6, 8), TimeSignature(2, 2), TimeSignature(3, 8)
     )
+    val clefOptions = listOf(
+        Clef.TREBLE to "Sol",
+        Clef.BASS to "Fa",
+        Clef.ALTO to "Do alta",
+        Clef.TENOR to "Do tenor"
+    )
+
+    // Al cambiar el número de líneas, las claves nuevas toman un valor por defecto.
+    fun setStaves(n: Int) {
+        val count = n.coerceIn(1, 4)
+        staves = count
+        clefs = (0 until count).map { i ->
+            clefs.getOrElse(i) { clefOptions[i % clefOptions.size].first }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -604,6 +620,26 @@ private fun NewScoreDialog(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                     ) { Text("+") }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (staves > 1) "Líneas (pentagramas)" else "Línea (pentagramas)",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = { setStaves(staves - 1) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) { Text("−") }
+                    Text(
+                        text = "$staves",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                    OutlinedButton(
+                        onClick = { setStaves(staves + 1) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) { Text("+") }
+                }
                 Text("Métrica (compás)", style = MaterialTheme.typography.titleSmall)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -630,33 +666,39 @@ private fun NewScoreDialog(
                         )
                     }
                 }
-                Text("Clave", style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
-                        selected = clef == Clef.TREBLE,
-                        onClick = { clef = Clef.TREBLE },
-                        label = { Text("Sol") }
-                    )
-                    FilterChip(
-                        selected = clef == Clef.BASS,
-                        onClick = { clef = Clef.BASS },
-                        label = { Text("Fa") }
-                    )
-                    FilterChip(
-                        selected = clef == Clef.ALTO,
-                        onClick = { clef = Clef.ALTO },
-                        label = { Text("Do alta") }
-                    )
-                    FilterChip(
-                        selected = clef == Clef.TENOR,
-                        onClick = { clef = Clef.TENOR },
-                        label = { Text("Do tenor") }
-                    )
+                Text(
+                    text = if (staves == 1) "Clave" else "Clave de cada línea",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                clefs.forEachIndexed { index, current ->
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (staves > 1) {
+                            Text(
+                                text = "L${index + 1}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.width(26.dp)
+                            )
+                        }
+                        clefOptions.forEach { (option, name) ->
+                            FilterChip(
+                                selected = current == option,
+                                onClick = {
+                                    clefs = clefs.toMutableList().also { it[index] = option }
+                                },
+                                label = { Text(name) }
+                            )
+                        }
+                    }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onCreate(title, composer, measures, time, key, clef) }) { Text("Crear") }
+            TextButton(onClick = { onCreate(title, composer, measures, time, key, clefs) }) { Text("Crear") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancelar") }
@@ -672,28 +714,38 @@ private fun buildNewScore(
     measures: Int,
     time: TimeSignature,
     key: KeySignature,
-    clef: Clef
+    clefs: List<Clef>
 ): Score {
     val base = Score.createDefault(title.trim().ifBlank { "Nueva partitura" }, measures.coerceIn(1, 64))
-    val part = base.parts[0]
-    val newMeasures = part.measures.mapIndexed { i, m ->
-        if (i == 0) {
-            m.copy(
-                attributes = (m.attributes ?: MeasureAttributes()).copy(
-                    timeSignature = time,
-                    keySignature = key,
-                    clef = clef
+    val template = base.parts[0]
+    val count = clefs.size.coerceIn(1, 4)
+    val parts = (0 until count).map { i ->
+        val clef = clefs.getOrElse(i) { Clef.TREBLE }
+        val newMeasures = template.measures.mapIndexed { mi, m ->
+            if (mi == 0) {
+                m.copy(
+                    attributes = (m.attributes ?: MeasureAttributes()).copy(
+                        timeSignature = time,
+                        keySignature = key,
+                        clef = clef
+                    )
                 )
-            )
-        } else {
-            m
+            } else {
+                m
+            }
         }
+        template.copy(
+            id = "P${i + 1}",
+            name = if (count > 1) "Voz ${i + 1}" else "Voz",
+            measures = newMeasures,
+            clef = clef
+        )
     }
     return ScoreOps.normalize(
         base.copy(
             title = title.trim().ifBlank { "Nueva partitura" },
             composer = composer.trim(),
-            parts = listOf(part.copy(measures = newMeasures, clef = clef))
+            parts = parts
         )
     )
 }

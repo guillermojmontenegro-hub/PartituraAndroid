@@ -31,6 +31,9 @@ enum class EditorMode(val label: String, val icon: ImageVector) {
     PENCIL("Lápiz", Icons.Default.Brush)
 }
 
+/** Participación de una figura seleccionada en una ligadura. */
+enum class TieState { NONE, START, STOP, BOTH }
+
 /** Estado de edición de una partitura: score inmutable + selección + historial deshacer/rehacer. */
 class EditorState(initial: Score) {
 
@@ -422,6 +425,68 @@ class EditorState(initial: Score) {
         val (ns, nr) = ScoreOps.removeChordTone(score, ref, index)
         recordChange(ns, nr)
         message = "Voz retirada del acorde"
+    }
+
+    // ------------------------------------------------------------------ ligaduras
+
+    private fun outgoingTie(el: ScoreElement): Boolean =
+        (el is Note && el.tieToNext) || (el is Chord && el.tieToNext)
+
+    /** Estado de ligadura de la selección: saliente, entrante, ambas o ninguna. */
+    fun tieStateSelected(): TieState {
+        val ref = selected ?: return TieState.NONE
+        val el = currentElement() ?: return TieState.NONE
+        if (el !is Note && el !is Chord) return TieState.NONE
+        val starts = outgoingTie(el)
+        val stops = ScoreOps.isTieStop(score, ref)
+        return when {
+            starts && stops -> TieState.BOTH
+            starts -> TieState.START
+            stops -> TieState.STOP
+            else -> TieState.NONE
+        }
+    }
+
+    /** True si hay una acción de ligadura disponible para la selección. */
+    fun canToggleTieSelected(): Boolean {
+        val ref = selected ?: return false
+        val el = currentElement() ?: return false
+        if (el !is Note && el !is Chord) return false
+        if (ScoreOps.isTieStop(score, ref)) return true
+        return ScoreOps.nextNoteRef(score, ref) != null
+    }
+
+    /**
+     * Alterna la ligadura de la selección. Si la figura solo RECIBE una ligadura
+     * (la nota anterior adyacente está ligada a ella), la elimina de la nota origen;
+     * en otro caso alterna la ligadura saliente, que exige una nota siguiente adyacente.
+     */
+    fun toggleTieSelected() {
+        val ref = selected ?: return
+        val el = currentElement() ?: return
+        if (el !is Note && el !is Chord) {
+            message = "Las ligaduras aplican a notas y acordes"
+            return
+        }
+        if (ScoreOps.isTieStop(score, ref) && !outgoingTie(el)) {
+            val srcRef = ScoreOps.prevNoteRef(score, ref)
+            val src = srcRef?.let { ScoreOps.elementAt(score, it) }
+            if (srcRef != null && src != null && outgoingTie(src)) {
+                val (ns, nr) = ScoreOps.toggleTie(score, srcRef)
+                recordChange(ns, ref)
+                message = "Ligadura entrante eliminada"
+                return
+            }
+        }
+        if (ScoreOps.nextNoteRef(score, ref) == null) {
+            message = "No hay una nota siguiente adyacente para ligar"
+            return
+        }
+        val (ns, nr) = ScoreOps.toggleTie(score, ref)
+        recordChange(ns, nr ?: ref)
+        val after = ScoreOps.elementAt(ns, ref)
+        val starts = after != null && outgoingTie(after)
+        message = if (starts) "Ligadura agregada hacia la siguiente nota" else "Ligadura saliente eliminada"
     }
 
     // ------------------------------------------------------------------ lápiz

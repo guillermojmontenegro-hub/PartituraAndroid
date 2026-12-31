@@ -61,6 +61,14 @@ object LilyPondCodec : ScoreCodec {
                             append(">").append(lpDuration(el.duration))
                         }
                     }
+                    // El "~" se añade a la primera nota de la ligadura (LilyPond lo prolonga
+                    // incluso a través de una barrera de compás).
+                    val tied = when (el) {
+                        is Note -> el.tieToNext
+                        is Chord -> el.tieToNext
+                        else -> false
+                    }
+                    if (tied) append("~")
                     append(" ")
                 }
                 append("| ")

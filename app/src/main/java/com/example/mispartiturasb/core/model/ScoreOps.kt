@@ -483,6 +483,38 @@ object ScoreOps {
             }
         }
 
+    /**
+     * Referencia a la nota/acorde anterior adyacente a [ref], o null si hay un silencio
+     * (o no hay nada) entre medias. Es la inversa de [nextNoteRef].
+     */
+    fun prevNoteRef(score: Score, ref: ElementRef): ElementRef? {
+        val part = score.parts.getOrNull(ref.part) ?: return null
+        val elements = part.measures.getOrNull(ref.measure)?.elements ?: return null
+        val prev = elements.getOrNull(ref.index - 1)
+        if (prev is Note || prev is Chord) return ElementRef(ref.part, ref.measure, ref.index - 1)
+        if (ref.index == 0) {
+            val prevMeas = part.measures.getOrNull(ref.measure - 1)
+            val last = prevMeas?.elements?.lastOrNull()
+            if (prevMeas != null && (last is Note || last is Chord)) {
+                return ElementRef(ref.part, ref.measure - 1, prevMeas.elements.size - 1)
+            }
+        }
+        return null
+    }
+
+    /**
+     * True si [ref] es una figura que RECIBE una ligadura: el elemento anterior adyacente
+     * es una nota/acorde con [Note.tieToNext] / [Chord.tieToNext] activado.
+     */
+    fun isTieStop(score: Score, ref: ElementRef): Boolean {
+        val prevRef = prevNoteRef(score, ref) ?: return false
+        return when (val el = elementAt(score, prevRef)) {
+            is Note -> el.tieToNext
+            is Chord -> el.tieToNext
+            else -> false
+        }
+    }
+
     // ---- Acordes ----
 
     /** Añade [pitch] al acorde de [ref]; si era una nota sola, la convierte en acorde. */

@@ -651,4 +651,134 @@ class HandwritingTest {
         assertEquals(1, notes.size)
         assertEquals(67, notes[0].pitch.midi)
     }
+
+    // ------------------------------------------------------------------ ligaduras (arcos)
+
+    /**
+     * Arco dibujado a mano de [x0] a [x1]: parabólica suave, esbelta y mayormente horizontal,
+     * como traza un usuario al ligar dos figuras.
+     */
+    private fun handArc(x0: Float, x1: Float, yBase: Float = 2.0f, t0: Long = 0, t1: Long = 400): Stroke {
+        val steps = 7
+        val pts = (0..steps).map { i ->
+            val t = i.toFloat() / steps
+            val u = 2f * t - 1f // -1..1
+            StrokePoint(x0 + (x1 - x0) * t, yBase + 0.55f * u * u)
+        }
+        return Stroke(pts, t0, t1)
+    }
+
+    private fun tieBox(): MeasureBox = MeasureBox(
+        part = 0, measureIndex = 0,
+        x0 = 4f, x1 = 40f, contentX0 = 4f, contentX1 = 40f,
+        staffTop = staffTop, ticksPerMeasure = 1920,
+        clefBottomDiatonic = bottomDiatonic, key = KeySignature(0)
+    )
+
+    /** X de pantalla para un tick dado (mapeo proporcional del layout). */
+    private fun xOfTick(tick: Int): Float = 4f + tick / 1920f * 36f
+
+    @Test
+    fun arc_stroke_is_recognized_as_tie() {
+        val syms = HandwritingRecognizer.recognize(listOf(handArc(5f, 19f)), ctx())
+        assertEquals(1, syms.size)
+        val tie = syms[0] as HandwritingRecognizer.Symbol.Tie
+        assertEquals(5f, tie.x0, 0.001f)
+        assertEquals(19f, tie.x1, 0.001f)
+        assertEquals(12f, tie.x, 0.001f)
+    }
+
+    @Test
+    fun straight_bar_is_not_a_tie() {
+        // Una barra recta (silencio u otro trazo) no debe reconocerse como ligadura:
+        // la ligadura exige curvatura visible respecto a la recta de sus extremos.
+        val bar = Stroke.line(5f, 2f, 19f, 2f, 0, 400)
+        val syms = HandwritingRecognizer.recognize(listOf(bar), ctx())
+        assertFalse(syms.any { it is HandwritingRecognizer.Symbol.Tie })
+    }
+
+    @Test
+    fun note_heads_and_stems_are_not_ties() {
+        val x = 8f
+        val y = yOf(32)
+        val syms = HandwritingRecognizer.recognize(listOf(filledHead(x, y), upStem(x, y)), ctx())
+        assertFalse(syms.any { it is HandwritingRecognizer.Symbol.Tie })
+        assertTrue(syms.any { it is HandwritingRecognizer.Symbol.Note })
+    }
+
+    @Test
+    fun apply_ties_links_two_adjacent_notes_under_the_arc() {
+        var score = ScoreOps.normalize(Score.createDefault("Test", 1))
+        score = ScoreOps.putElement(score, 0, 0, 0, Note(Duration(NoteType.QUARTER), Pitch(Step.C, 4))).first
+        score = ScoreOps.putElement(score, 0, 0, 480, Note(Duration(NoteType.QUARTER), Pitch(Step.E, 4))).first
+        val box = tieBox()
+        // Arco de tick 0 a tick 480 (x = 4 y x = 13).
+        val (tied, ref) = InkInterpreter.applyTies(score, box, xOfTick(0), xOfTick(480))
+        assertNotNull(ref)
+        assertEquals(1, ref!!.index)
+        val els = tied.parts[0].measures[0].elements
+        assertTrue((els[0] as Note).tieToNext)
+        assertTrue(ScoreOps.isTieStop(tied, com.example.mispartiturasb.core.model.ElementRef(0, 0, 1)))
+        // Idempotente: volver a aplicar sobre el mismo arco no duplica ligaduras.
+        val (tied2, ref2) = InkInterpreter.applyTies(tied, box, xOfTick(0), xOfTick(480))
+        assertNotNull(ref2)
+        val first = ScoreOps.elementAt(tied2, com.example.mispartiturasb.core.model.ElementRef(0, 0, 0))
+        assertTrue((first as Note).tieToNext)
+        assertEquals(tied.parts[0].measures[0].elements.size, tied2.parts[0].measures[0].elements.size)
+    }
+
+    @Test
+    fun apply_ties_does_not_link_across_a_rest() {
+        // Negra en 0, silencio en 480, negra en 960: el arco las cubre pero no son adyacentes.
+        var score = ScoreOps.normalize(Score.createDefault("Test", 1))
+        score = ScoreOps.putElement(score, 0, 0, 0, Note(Duration(NoteType.QUARTER), Pitch(Step.C, 4))).first
+        score = ScoreOps.putElement(score, 0, 0, 960, Note(Duration(NoteType.QUARTER), Pitch(Step.E, 4))).first
+        val box = tieBox()
+        val (tied, ref) = InkInterpreter.applyTies(score, box, xOfTick(0), xOfTick(960))
+        assertNull(ref)
+        val first = ScoreOps.elementAt(tied, com.example.mispartiturasb.core.model.ElementRef(0, 0, 0))
+        assertFalse((first as Note).tieToNext)
+    }
+
+    @Test
+    fun apply_ties_with_arc_over_a_single_note_does_nothing() {
+        var score = ScoreOps.normalize(Score.createDefault("Test", 1))
+        score = ScoreOps.putElement(score, 0, 0, 0, Note(Duration(NoteType.QUARTER), Pitch(Step.C, 4))).first
+        score = ScoreOps.putElement(score, 0, 0, 480, Note(Duration(NoteType.QUARTER), Pitch(Step.E, 4))).first
+        val box = tieBox()
+        // Arco corto: solo cubre la primera negra (tick 300 + margen 120 < 480).
+        val (tied, ref) = InkInterpreter.applyTies(score, box, xOfTick(0), xOfTick(300))
+        assertNull(ref)
+        val first = ScoreOps.elementAt(tied, com.example.mispartiturasb.core.model.ElementRef(0, 0, 0))
+        assertFalse((first as Note).tieToNext)
+    }
+
+    @Test
+    fun interpret_reports_ties_and_apply_ties_links_the_drawn_notes() {
+        val score = ScoreOps.normalize(Score.createDefault("Test", 1))
+        val box = tieBox()
+        val y = yOf(32)
+        val strokes = listOf(
+            filledHead(10f, y, 0, 200), upStem(10f, y, 220, 420),
+            filledHead(20f, y, 500, 700), upStem(20f, y, 720, 920),
+            // Arco debajo del pentagrama: queda en su propio grupo (lejos de las cabezas).
+            handArc(8f, 22f, yBase = 4.6f, t0 = 1000, t1 = 1400)
+        )
+        val res = InkInterpreter.interpret(score, strokes, box, null)
+        assertTrue(res.inserted)
+        assertEquals(1, res.ties.size)
+        // Flujo de commitInk: aplicar cada ligadura reconocida sobre el resultado.
+        var cur = res.score
+        var lastRef: com.example.mispartiturasb.core.model.ElementRef? = null
+        for ((x0, x1) in res.ties) {
+            val (ns, r) = InkInterpreter.applyTies(cur, box, x0, x1)
+            cur = ns
+            lastRef = r
+        }
+        assertNotNull(lastRef)
+        val els = cur.parts[0].measures[0].elements
+        assertEquals(2, els.filterIsInstance<Note>().size)
+        assertTrue((els[0] as Note).tieToNext)
+        assertTrue(ScoreOps.isTieStop(cur, com.example.mispartiturasb.core.model.ElementRef(0, 0, 1)))
+    }
 }

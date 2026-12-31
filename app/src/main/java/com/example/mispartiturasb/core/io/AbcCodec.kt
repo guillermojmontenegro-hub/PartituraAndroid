@@ -425,8 +425,14 @@ object AbcCodec : ScoreCodec {
                         }
                         is Chord -> "[" + el.pitches.joinToString("") { pitchToken(it, eff.keySignature, state) } + "]" + lengthSuffix(el.ticks)
                     }
-                    append(token).append(' ')
-                    lineLen += token.length + 1
+                    // En ABC, el sufijo "-" liga la figura con la siguiente.
+                    val tied = when (el) {
+                        is Note -> el.tieToNext
+                        is Chord -> el.tieToNext
+                        else -> false
+                    }
+                    append(token).append(if (tied) "- " else " ")
+                    lineLen += token.length + 1 + if (tied) 1 else 0
                 }
                 if (lineLen > 60) { append("\n"); lineLen = 0 }
             }

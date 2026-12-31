@@ -362,4 +362,63 @@ class EditorStateTest {
         assertEquals(60, (els[0] as Note).pitch.midi) // Do4 recovered
         assertEquals(64, (els[1] as Note).pitch.midi)
     }
+
+    // ------------------------------------------------------------------ ligaduras
+
+    @Test
+    fun tie_toggle_on_source_and_removal_from_receiver() {
+        val state = stateWithTwoNotes()
+        state.select(ElementRef(0, 0, 0))
+        assertEquals(TieState.NONE, state.tieStateSelected())
+        assertTrue(state.canToggleTieSelected()) // hay una nota siguiente adyacente
+        state.toggleTieSelected()
+        assertEquals(TieState.START, state.tieStateSelected())
+        assertTrue((state.score.parts[0].measures[0].elements[0] as Note).tieToNext)
+        assertTrue(state.message?.contains("Ligadura agregada") == true)
+        // La segunda figura recibe la ligadura.
+        state.select(ElementRef(0, 0, 1))
+        assertEquals(TieState.STOP, state.tieStateSelected())
+        // Alternar desde la que RECIBE elimina la ligadura de la nota origen.
+        state.toggleTieSelected()
+        assertFalse((state.score.parts[0].measures[0].elements[0] as Note).tieToNext)
+        assertEquals(TieState.NONE, state.tieStateSelected())
+        assertTrue(state.canUndo)
+    }
+
+    @Test
+    fun tie_without_adjacent_next_note_is_rejected_with_message() {
+        val state = freshState()
+        state.insertAt(box, 4f, 3f) // única negra (Sol4); lo que sigue es silencio de relleno
+        assertEquals(TieState.NONE, state.tieStateSelected())
+        assertFalse(state.canToggleTieSelected())
+        state.toggleTieSelected()
+        assertTrue(state.message?.contains("No hay una nota siguiente") == true)
+        assertFalse((state.score.parts[0].measures[0].elements.first() as Note).tieToNext)
+    }
+
+    @Test
+    fun tie_can_cross_a_barline_through_state() {
+        val q = Duration(NoteType.QUARTER)
+        var sc = ScoreOps.normalize(Score.createDefault("Test", 2))
+        // Compás 0 completo con 4 negras; compás 1 empieza con una negra.
+        listOf(Step.C, Step.E, Step.G, Step.B).forEachIndexed { i, step ->
+            sc = ScoreOps.putElement(sc, 0, 0, i * 480, Note(q, Pitch(step, 4))).first
+        }
+        sc = ScoreOps.putElement(sc, 0, 1, 0, Note(q, Pitch(Step.C, 5))).first
+        val state = EditorState(sc)
+        state.select(ElementRef(0, 0, 3)) // última nota del compás 0
+        assertTrue(state.canToggleTieSelected()) // destino: primera nota del compás 1
+        state.toggleTieSelected()
+        assertEquals(TieState.START, state.tieStateSelected())
+        state.select(ElementRef(0, 1, 0))
+        assertEquals(TieState.STOP, state.tieStateSelected())
+    }
+
+    @Test
+    fun tie_on_rest_is_not_offered() {
+        val state = freshState()
+        state.select(ElementRef(0, 0, 0)) // silencio de redonda
+        assertEquals(TieState.NONE, state.tieStateSelected())
+        assertFalse(state.canToggleTieSelected())
+    }
 }

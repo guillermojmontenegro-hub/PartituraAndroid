@@ -3,6 +3,7 @@ package com.example.mispartiturasb.core.io
 import com.example.mispartiturasb.core.model.Chord
 import com.example.mispartiturasb.core.model.Clef
 import com.example.mispartiturasb.core.model.Duration
+import com.example.mispartiturasb.core.model.ElementRef
 import com.example.mispartiturasb.core.model.KeySignature
 import com.example.mispartiturasb.core.model.Measure
 import com.example.mispartiturasb.core.model.MeasureAttributes
@@ -185,17 +186,30 @@ object MeiCodec : ScoreCodec {
                             .append("\" meter.unit=\"").append(eff.timeSignature.denominator)
                             .append("\" key.sig=\"").append(eff.keySignature.fifths).append("\"/>\n")
                     }
-                    for (el in measure.elements) {
+                    for ((ei, el) in measure.elements.withIndex()) {
+                        // tie="i" inicia la ligadura; tie="t" la termina (pares adyacentes).
+                        val tieStart = when (el) {
+                            is Note -> el.tieToNext
+                            is Chord -> el.tieToNext
+                            else -> false
+                        }
+                        val tieStop = ScoreOps.isTieStop(score, ElementRef(pi, mi, ei))
+                        val tieAttr = when {
+                            tieStart && tieStop -> " tie=\"m\""
+                            tieStart -> " tie=\"i\""
+                            tieStop -> " tie=\"t\""
+                            else -> ""
+                        }
                         when (el) {
                             is Rest -> sb.append("                  <rest dur=\"").append(meiDur(el.duration.type))
                                 .append("\"").append(meiDots(el.duration)).append("/>\n")
-                            is Note -> sb.append("                  ").append(meiNote(el.duration, el.pitch)).append("\n")
+                            is Note -> sb.append("                  ").append(meiNote(el.duration, el.pitch, tieAttr)).append("\n")
                             is Chord -> {
                                 sb.append("                  <chord dur=\"").append(meiDur(el.duration.type)).append("\"")
                                     .append(meiDots(el.duration)).append(">")
                                 el.pitches.forEach { p ->
                                     sb.append("<note pname=\"").append(p.step.name.lowercase()).append("\" oct=\"")
-                                        .append(p.octave).append("\"").append(meiAccid(p)).append("/>")
+                                        .append(p.octave).append("\"").append(meiAccid(p)).append(tieAttr).append("/>")
                                 }
                                 sb.append("</chord>\n")
                             }
@@ -210,8 +224,8 @@ object MeiCodec : ScoreCodec {
         return sb.toString().toByteArray(Charsets.UTF_8)
     }
 
-    private fun meiNote(d: Duration, p: Pitch): String =
-        "<note pname=\"${p.step.name.lowercase()}\" oct=\"${p.octave}\" dur=\"${meiDur(d.type)}\"${meiDots(d)}${meiAccid(p)}/>"
+    private fun meiNote(d: Duration, p: Pitch, tieAttr: String = ""): String =
+        "<note pname=\"${p.step.name.lowercase()}\" oct=\"${p.octave}\" dur=\"${meiDur(d.type)}\"${meiDots(d)}${meiAccid(p)}$tieAttr/>"
 
     private fun meiAccid(p: Pitch): String = when (p.alter) {
         1 -> " accid=\"s\""

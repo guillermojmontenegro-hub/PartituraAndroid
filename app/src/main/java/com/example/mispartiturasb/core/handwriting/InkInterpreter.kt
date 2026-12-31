@@ -30,7 +30,9 @@ object InkInterpreter {
         val ref: ElementRef?,
         val message: String,
         val pendingAlter: Int?,
-        val inserted: Boolean
+        val inserted: Boolean,
+        /** Arcos de ligadura reconocidos en el lote: rangos [x0, x1] en coordenadas del pentagrama. */
+        val ties: List<Pair<Float, Float>> = emptyList()
     )
 
     fun interpret(
@@ -48,6 +50,7 @@ object InkInterpreter {
         var pendingIsAccidental = pendingAlter != null
         var inserted = false
         val messages = ArrayList<String>()
+        val ties = ArrayList<Pair<Float, Float>>()
 
         val groups = StrokeGrouper.group(strokes)
         for (g in groups) {
@@ -66,6 +69,11 @@ object InkInterpreter {
             }
             for (sym in symbols) {
                 when (sym) {
+                    is HandwritingRecognizer.Symbol.Tie -> {
+                        // La ligadura se resuelve al final del lote (ver applyTies): las figuras
+                        // a las que une pueden dibujarse en grupos posteriores.
+                        ties.add(sym.x0 to sym.x1)
+                    }
                     is HandwritingRecognizer.Symbol.Accidental -> {
                         pending = sym.alter
                         pendingIsAccidental = true
@@ -122,7 +130,57 @@ object InkInterpreter {
         }
         // Si la última figura dibujada fue una alteración, queda pendiente para la próxima nota.
         val keepPending = if (pendingIsAccidental) pending else null
-        return Result(current, ref, messages.joinToString(" · "), keepPending, inserted)
+        return Result(current, ref, messages.joinToString(" · "), keepPending, inserted, ties)
+    }
+
+    /**
+     * Resuelve una ligadura dibujada como arco de [x0] a [x1] sobre el compás [box]: empareja
+     * las figuras ADYACENTES (índices consecutivos en el compás) cuyo rango temporal se solapa
+     * con el del arco, con un margen de [QUANTUM_TICKS] a cada lado, y activa la ligadura de
+     * cada una hacia la siguiente. Las figuras separadas por silencios no se ligan.
+     *
+     * La posición x de cada figura es exactamente proporcional a su tick (mismo mapeo que el
+     * layout), de modo que el arco puede mapearse a ticks sin conocer el layout.
+     *
+     * Devuelve la partitura y la referencia de la última figura alcanzada por la ligadura (para
+     * seleccionar el resultado); si el arco no cubre dos figuras adyacentes, devuelve la
+     * partitura original con referencia null.
+     */
+    fun applyTies(score: Score, box: MeasureBox, x0: Float, x1: Float): Pair<Score, ElementRef?> {
+        val part = score.parts.getOrNull(box.part) ?: return score to null
+        val measure = part.measures.getOrNull(box.measureIndex) ?: return score to null
+        val span = box.contentX1 - box.contentX0
+        if (span <= 0f || measure.elements.isEmpty()) return score to null
+        fun tickOf(x: Float): Int = ((x - box.contentX0) / span * box.ticksPerMeasure).toInt()
+        val tLo = tickOf(minOf(x0, x1)) - QUANTUM_TICKS
+        val tHi = tickOf(maxOf(x0, x1)) + QUANTUM_TICKS
+        // Figuras (nota/acorde) cuyo rango temporal se solapa con el arco, en orden.
+        val covered = ArrayList<Int>()
+        var t = 0
+        for ((idx, e) in measure.elements.withIndex()) {
+            if (e is Note || e is Chord) {
+                val end = t + e.ticks
+                if (end > tLo && t < tHi) covered.add(idx)
+            }
+            t += e.ticks
+        }
+        if (covered.size < 2) return score to null
+        var cur = score
+        var lastRef: ElementRef? = null
+        for (i in 0 until covered.size - 1) {
+            val a = covered[i]
+            val b = covered[i + 1]
+            if (b != a + 1) continue // hay un silencio (u otra figura) en medio: no se ligan
+            val refA = ElementRef(box.part, box.measureIndex, a)
+            val el = ScoreOps.elementAt(cur, refA)
+            val alreadyTied = (el is Note && el.tieToNext) || (el is Chord && el.tieToNext)
+            if (!alreadyTied) {
+                val (ns, _) = ScoreOps.toggleTie(cur, refA)
+                cur = ns
+            }
+            lastRef = ElementRef(box.part, box.measureIndex, b)
+        }
+        return cur to lastRef
     }
 
     /**

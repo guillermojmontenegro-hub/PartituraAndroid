@@ -43,6 +43,12 @@ object HandwritingRecognizer {
         data class Note(val duration: Duration, val pitch: Pitch, override val x: Float) : Symbol
         data class Rest(val duration: Duration, override val x: Float) : Symbol
         data class Accidental(val alter: Int, override val x: Float) : Symbol
+
+        /**
+         * Ligadura dibujada como arco: cubre horizontalmente de [x0] a [x1] (coordenadas
+         * del pentagrama, x0 <= x1). [x] es el centro del arco.
+         */
+        data class Tie(val x0: Float, val x1: Float, override val x: Float) : Symbol
     }
 
     // ------------------------------------------------------------------ API
@@ -51,8 +57,11 @@ object HandwritingRecognizer {
         if (strokes.isEmpty()) return emptyList()
         val usable = strokes.filter { it.points.size >= 2 }
         if (usable.isEmpty()) return emptyList()
-        val remaining = usable.toMutableList()
         val out = ArrayList<Symbol>()
+        // Las ligaduras (arcos) se separan primero: no forman parte de ninguna figura.
+        val arcs = usable.filter { isArc(it) }
+        for (a in arcs) out.add(Symbol.Tie(a.minX, a.maxX, (a.minX + a.maxX) / 2f))
+        val remaining = usable.filterNot { isArc(it) }.toMutableList()
         var guard = 0
         while (guard++ < 4) {
             val acc = findAccidental(remaining) ?: break
@@ -181,6 +190,44 @@ object HandwritingRecognizer {
         if (w < 0.42f || w > 2.4f) return false
         if (h < 0.28f || h > 1.75f) return false
         return h <= 1.28f * w + 0.22f
+    }
+
+    /**
+     * True si el trazo es una ligadura dibujada a mano: un arco bajo y esbelto que abarca
+     * varias figuras. Debe distinguirse de cabezas de nota (compactas), barras de silencio
+     * (rectas) y plicas (verticales).
+     */
+    private fun isArc(s: Stroke): Boolean {
+        val pts = s.points
+        if (pts.size < 6) return false
+        val w = s.width
+        val h = s.height
+        if (w < 1.6f) return false          // la ligadura abarca varias figuras
+        if (h > 1.4f) return false          // es un arco bajo
+        if (w < 2.4f * h) return false      // esbelto: la anchura domina (evita cabezas y lazos)
+        // El movimiento debe ser mayormente horizontal.
+        var horiz = 0
+        for (i in 1 until pts.size) {
+            if (abs(pts[i].x - pts[i - 1].x) >= abs(pts[i].y - pts[i - 1].y)) horiz++
+        }
+        if (horiz < 0.7 * (pts.size - 1)) return false
+        // Curvatura: el centro del arco se aparta de la recta que une los extremos
+        // (una barra recta es un silencio, no una ligadura).
+        val first = pts.first()
+        val last = pts.last()
+        val dx = last.x - first.x
+        val dy = last.y - first.y
+        val chord2 = dx * dx + dy * dy
+        if (chord2 < 0.25f) return false
+        var maxDev = 0f
+        for (p in pts) {
+            val t = ((p.x - first.x) * dx + (p.y - first.y) * dy) / chord2
+            val px = first.x + t * dx
+            val py = first.y + t * dy
+            val dev = hypot(p.x - px, p.y - py)
+            if (dev > maxDev) maxDev = dev
+        }
+        return maxDev >= 0.18f
     }
 
     // ------------------------------------------------------------------ notas
