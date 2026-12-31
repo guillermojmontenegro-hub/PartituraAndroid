@@ -1,0 +1,708 @@
+package com.example.mispartiturasb.ui.home
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.mispartiturasb.core.io.Samples
+import com.example.mispartiturasb.core.io.ScoreCodecs
+import com.example.mispartiturasb.core.model.Clef
+import com.example.mispartiturasb.core.model.KeySignature
+import com.example.mispartiturasb.core.model.MeasureAttributes
+import com.example.mispartiturasb.core.model.Score
+import com.example.mispartiturasb.core.model.ScoreOps
+import com.example.mispartiturasb.core.model.TimeSignature
+import com.example.mispartiturasb.data.ScoreStore
+import com.example.mispartiturasb.ui.components.IconAction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(
+    store: ScoreStore,
+    onOpenEditor: (String, Score) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var saved by remember { mutableStateOf<List<ScoreStore.SavedScore>>(emptyList()) }
+    var loadingSaved by remember { mutableStateOf(true) }
+    var importing by remember { mutableStateOf(false) }
+    var openingSampleId by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showNewDialog by remember { mutableStateOf(false) }
+    var deleteTarget by remember { mutableStateOf<ScoreStore.SavedScore?>(null) }
+
+    fun refreshSaved() {
+        scope.launch {
+            saved = withContext(Dispatchers.IO) { runCatching { store.list() }.getOrDefault(emptyList()) }
+            loadingSaved = false
+        }
+    }
+
+    LaunchedEffect(Unit) { refreshSaved() }
+
+    val openLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            importing = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val name = queryDisplayName(context, uri) ?: uri.lastPathSegment ?: "archivo"
+                        val res = context.contentResolver.openInputStream(uri)
+                        val bytes = res?.use { it.readBytes() }
+                            ?: error("No se pudo leer el archivo")
+                        ScoreCodecs.decode(bytes, name) to name
+                    }
+                }
+                importing = false
+                result.onSuccess { (score, _) ->
+                    val id = store.newId()
+                    withContext(Dispatchers.IO) { runCatching { store.save(id, score) } }
+                    onOpenEditor(id, score)
+                }.onFailure { e ->
+                    errorMessage = "No se pudo importar el archivo.\n${e.message ?: e.javaClass.simpleName}"
+                }
+            }
+        }
+    }
+
+    fun openSaved(item: ScoreStore.SavedScore) {
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) { store.load(item.id) }
+            if (loaded != null) {
+                onOpenEditor(item.id, loaded)
+            } else {
+                errorMessage = "No se pudo abrir «${item.title}»."
+                refreshSaved()
+            }
+        }
+    }
+
+    fun openSample(sample: Samples.Sample) {
+        if (openingSampleId != null) return
+        openingSampleId = sample.id
+        scope.launch {
+            val score = withContext(Dispatchers.Default) { Samples.score(sample.id) }
+            openingSampleId = null
+            if (score == null) {
+                errorMessage = "No se pudo preparar la muestra «${sample.title}»."
+                return@launch
+            }
+            val id = store.newId()
+            withContext(Dispatchers.IO) { runCatching { store.save(id, score) } }
+            onOpenEditor(id, score)
+        }
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MusicNote,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier
+                                .padding(10.dp)
+                                .fillMaxSize()
+                        )
+                    }
+                    Column(modifier = Modifier.padding(start = 12.dp)) {
+                        Text(
+                            text = "MisPartituras",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Text(
+                            text = "Lee, edita y componé música",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // ---------------------------------------------------------- Acciones principales
+            item(key = "hero") {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(20.dp)) {
+                        Text(
+                            text = "Tu estudio de composición",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Importa o crea una partitura, edítala nota a nota o dibújala a mano con el lápiz y expórtala al formato que necesites.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = { showNewDialog = true },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
+                            ) {
+                                Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Nueva", maxLines = 1)
+                            }
+                            FilledTonalButton(
+                                onClick = { openLauncher.launch(arrayOf("*/*")) },
+                                enabled = !importing,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
+                            ) {
+                                Icon(Icons.Default.FolderOpen, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Abrir", maxLines = 1)
+                            }
+                        }
+                        if (importing) {
+                            Spacer(Modifier.height(10.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "Importando partitura…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------- Guardadas
+            item(key = "saved_header") {
+                SectionHeader("Partituras guardadas", if (saved.isEmpty()) null else "${saved.size}")
+            }
+            if (loadingSaved) {
+                item(key = "saved_loading") {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(8.dp)) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Buscando partituras guardadas…", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            } else if (saved.isEmpty()) {
+                item(key = "saved_empty") {
+                    EmptyHint("Aún no tienes partituras guardadas. Crea una nueva, abre un archivo o prueba una muestra.")
+                }
+            } else {
+                items(saved, key = { it.id }) { item ->
+                    ScoreCard(
+                        title = item.title,
+                        subtitle = buildString {
+                            append(formatDate(item.updatedAt))
+                            append(" · ${(item.sizeBytes / 1024).coerceAtLeast(1)} KB")
+                            if (item.composer.isNotBlank()) append(" · ${item.composer}")
+                        },
+                        onClick = { openSaved(item) },
+                        onDelete = { deleteTarget = item }
+                    )
+                }
+            }
+
+            // ---------------------------------------------------------- Muestras
+            item(key = "samples_header") {
+                SectionHeader("Muestras para probar", null)
+            }
+            items(Samples.all, key = { "sample_${it.id}" }) { sample ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { openSample(sample) }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MusicNote,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier
+                                    .padding(9.dp)
+                                    .fillMaxSize()
+                            )
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = sample.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = sample.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (openingSampleId == sample.id) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = "Abrir",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------- Formatos
+            item(key = "formats") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(
+                            text = "Formatos compatibles",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("MusicXML", ".mxl", "MIDI", "ABC", "MEI").forEach { f ->
+                                FilterChip(selected = false, onClick = {}, label = { Text(f) }, enabled = false)
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("MusicXML", ".mxl", "MIDI", "ABC", "MEI", "LilyPond", "PDF", "PNG").forEach { f ->
+                                FilterChip(selected = true, onClick = {}, label = { Text(f) }, enabled = false)
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Tipografía musical Bravura (SIL Open Font License).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ diálogos
+
+    if (showNewDialog) {
+        NewScoreDialog(
+            onDismiss = { showNewDialog = false },
+            onCreate = { title, composer, measures, ts, key, clef ->
+                showNewDialog = false
+                val score = buildNewScore(title, composer, measures, ts, key, clef)
+                scope.launch {
+                    val id = store.newId()
+                    withContext(Dispatchers.IO) { runCatching { store.save(id, score) } }
+                    onOpenEditor(id, score)
+                }
+            }
+        )
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Borrar partitura") },
+            text = { Text("¿Borrar «${target.title}»? Esta acción no se puede deshacer.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteTarget = null
+                    scope.launch {
+                        withContext(Dispatchers.IO) { runCatching { store.delete(target.id) } }
+                        refreshSaved()
+                    }
+                }) { Text("Borrar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("Cancelar") }
+            }
+        )
+    }
+
+    errorMessage?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { errorMessage = null },
+            title = { Text("Aviso") },
+            text = { Text(msg) },
+            confirmButton = {
+                TextButton(onClick = { errorMessage = null }) { Text("Entendido") }
+            }
+        )
+    }
+}
+
+// ---------------------------------------------------------------------- componentes auxiliares
+
+@Composable
+private fun ScoreCard(title: String, subtitle: String, onClick: () -> Unit, onDelete: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = scheme.surfaceContainerLow,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = scheme.primaryContainer,
+                modifier = Modifier.size(38.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MusicNote,
+                    contentDescription = null,
+                    tint = scheme.onPrimaryContainer,
+                    modifier = Modifier
+                        .padding(9.dp)
+                        .fillMaxSize()
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconAction(
+                icon = Icons.Default.Delete,
+                contentDescription = "Borrar «$title»",
+                onClick = onDelete,
+                tint = scheme.error
+            )
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String, badge: String?) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f)
+        )
+        if (badge != null) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Text(
+                    text = badge,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyHint(text: String) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(14.dp)
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NewScoreDialog(
+    onDismiss: () -> Unit,
+    onCreate: (String, String, Int, TimeSignature, KeySignature, Clef) -> Unit
+) {
+    var title by remember { mutableStateOf("") }
+    var composer by remember { mutableStateOf("") }
+    var measures by remember { mutableStateOf(8) }
+    var time by remember { mutableStateOf(TimeSignature(4, 4)) }
+    var key by remember { mutableStateOf(KeySignature(0)) }
+    var clef by remember { mutableStateOf(Clef.TREBLE) }
+
+    val keyOptions = listOf(
+        0 to "Do", 1 to "Sol", 2 to "Re", 3 to "La", 4 to "Mi", 5 to "Si", 6 to "Fa♯",
+        -1 to "Fa", -2 to "Si♭", -3 to "Mi♭", -4 to "La♭", -5 to "Re♭"
+    )
+    val timeOptions = listOf(
+        TimeSignature(4, 4), TimeSignature(3, 4), TimeSignature(2, 4),
+        TimeSignature(6, 8), TimeSignature(2, 2), TimeSignature(3, 8)
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Nueva partitura") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Título") },
+                    placeholder = { Text("Nueva partitura") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = composer,
+                    onValueChange = { composer = it },
+                    label = { Text("Compositor") },
+                    placeholder = { Text("Opcional") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Compases", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    OutlinedButton(
+                        onClick = { if (measures > 1) measures-- },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) { Text("−") }
+                    Text(
+                        text = "$measures",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                    OutlinedButton(
+                        onClick = { if (measures < 64) measures++ },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) { Text("+") }
+                }
+                Text("Métrica (compás)", style = MaterialTheme.typography.titleSmall)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    timeOptions.forEach { ts ->
+                        FilterChip(
+                            selected = time == ts,
+                            onClick = { time = ts },
+                            label = { Text(ts.label) }
+                        )
+                    }
+                }
+                Text("Tonalidad", style = MaterialTheme.typography.titleSmall)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    keyOptions.forEach { (fifths, name) ->
+                        FilterChip(
+                            selected = key.fifths == fifths,
+                            onClick = { key = KeySignature(fifths) },
+                            label = { Text(name) }
+                        )
+                    }
+                }
+                Text("Clave", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = clef == Clef.TREBLE,
+                        onClick = { clef = Clef.TREBLE },
+                        label = { Text("Sol") }
+                    )
+                    FilterChip(
+                        selected = clef == Clef.BASS,
+                        onClick = { clef = Clef.BASS },
+                        label = { Text("Fa") }
+                    )
+                    FilterChip(
+                        selected = clef == Clef.ALTO,
+                        onClick = { clef = Clef.ALTO },
+                        label = { Text("Do alta") }
+                    )
+                    FilterChip(
+                        selected = clef == Clef.TENOR,
+                        onClick = { clef = Clef.TENOR },
+                        label = { Text("Do tenor") }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onCreate(title, composer, measures, time, key, clef) }) { Text("Crear") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar") }
+        }
+    )
+}
+
+// ---------------------------------------------------------------------- utilidades
+
+private fun buildNewScore(
+    title: String,
+    composer: String,
+    measures: Int,
+    time: TimeSignature,
+    key: KeySignature,
+    clef: Clef
+): Score {
+    val base = Score.createDefault(title.trim().ifBlank { "Nueva partitura" }, measures.coerceIn(1, 64))
+    val part = base.parts[0]
+    val newMeasures = part.measures.mapIndexed { i, m ->
+        if (i == 0) {
+            m.copy(
+                attributes = (m.attributes ?: MeasureAttributes()).copy(
+                    timeSignature = time,
+                    keySignature = key,
+                    clef = clef
+                )
+            )
+        } else {
+            m
+        }
+    }
+    return ScoreOps.normalize(
+        base.copy(
+            title = title.trim().ifBlank { "Nueva partitura" },
+            composer = composer.trim(),
+            parts = listOf(part.copy(measures = newMeasures, clef = clef))
+        )
+    )
+}
+
+private fun queryDisplayName(context: Context, uri: Uri): String? = runCatching {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst()) c.getString(0) else null
+    }
+}.getOrNull()
+
+private fun formatDate(millis: Long): String =
+    android.text.format.DateFormat.format("dd/MM/yyyy HH:mm", millis).toString()
