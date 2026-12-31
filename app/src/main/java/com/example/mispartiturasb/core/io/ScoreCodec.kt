@@ -15,6 +15,7 @@ enum class ScoreFormat(
     MIDI("MIDI", "mid", "audio/midi", true, true),
     ABC("ABC", "abc", "text/vnd.abc", true, true),
     MEI("MEI", "mei", "application/xml", true, true),
+    MUSESCORE("MuseScore", "mscz", "application/octet-stream", true, false),
     LILYPOND("LilyPond", "ly", "text/plain", false, true),
     PDF("PDF", "pdf", "application/pdf", false, true),
     PNG("Imagen PNG", "png", "image/png", false, true);
@@ -38,6 +39,7 @@ object ScoreCodecs {
         ScoreFormat.MIDI -> MidiCodec
         ScoreFormat.ABC -> AbcCodec
         ScoreFormat.MEI -> MeiCodec
+        ScoreFormat.MUSESCORE -> MuseScoreCodec
         ScoreFormat.LILYPOND -> LilyPondCodec
         ScoreFormat.PDF, ScoreFormat.PNG -> null
     }
@@ -52,10 +54,15 @@ object ScoreCodecs {
         return if (format == ScoreFormat.MXL) MusicXmlCodec.encodeMxl(score) else codec.encode(score)
     }
 
+    private val museScoreRoot = Regex("<museScore(?=[\\s>])")
+
     /** Detecta el formato de un archivo a partir de su nombre y de su contenido. */
     fun detectImportFormat(bytes: ByteArray, fileName: String?): ScoreFormat? {
+        val head = String(bytes, 0, minOf(bytes.size, 4096), Charsets.UTF_8)
+        if (museScoreRoot.containsMatchIn(head)) return ScoreFormat.MUSESCORE
         val ext = fileName?.substringAfterLast('.', "")?.lowercase().orEmpty()
         when (ext) {
+            "mscx", "mscz" -> return ScoreFormat.MUSESCORE
             "mxl" -> return ScoreFormat.MXL
             "xml", "musicxml" -> return ScoreFormat.MUSICXML
             "mid", "midi" -> return ScoreFormat.MIDI
@@ -63,8 +70,9 @@ object ScoreCodecs {
             "mei" -> return ScoreFormat.MEI
         }
         // Sondeo por contenido
-        if (bytes.size >= 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()) {
-            val entries = runCatching { unzipAll(bytes) }.getOrNull() ?: return null
+        if (isScoreZip(bytes)) {
+            val entries = unzipAll(bytes)
+            if (entries.keys.any { it.endsWith(".mscx", ignoreCase = true) }) return ScoreFormat.MUSESCORE
             val hasScore = entries.values.any {
                 val head = it.toString(Charsets.UTF_8)
                 head.contains("<score-partwise") || head.contains("<score-timewise")
@@ -72,7 +80,6 @@ object ScoreCodecs {
             return if (hasScore) ScoreFormat.MXL else null
         }
         if (bytes.size >= 4 && String(bytes, 0, 4, Charsets.ISO_8859_1) == "MThd") return ScoreFormat.MIDI
-        val head = String(bytes, 0, minOf(bytes.size, 4096), Charsets.UTF_8)
         if (head.contains("<score-partwise") || head.contains("<score-timewise")) return ScoreFormat.MUSICXML
         if (head.contains("<mei", ignoreCase = true)) return ScoreFormat.MEI
         val text = String(bytes, Charsets.UTF_8)
@@ -99,15 +106,28 @@ object ScoreCodecs {
     internal fun unzipFirstEntry(bytes: ByteArray): ByteArray? = unzipAll(bytes).values.firstOrNull()
 }
 
-/** Descomprime todas las entradas de un ZIP (nombre -> bytes), ignorando directorios. */
+internal fun isScoreZip(bytes: ByteArray): Boolean =
+    bytes.size >= 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
+
+/** Lee las entradas sin extraerlas al disco y limita el tamaño descomprimido acumulado. */
 internal fun unzipAll(bytes: ByteArray): Map<String, ByteArray> {
     val out = LinkedHashMap<String, ByteArray>()
     java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(bytes)).use { zip ->
+        var remaining = 64 * 1024 * 1024
+        var count = 0
+        val buffer = ByteArray(8192)
         while (true) {
             val entry = zip.nextEntry ?: break
-            if (!entry.isDirectory) {
-                out[entry.name] = zip.readBytes()
+            if (++count > 2048) throw ScoreFormatException("El ZIP contiene demasiadas entradas")
+            val content = java.io.ByteArrayOutputStream()
+            while (true) {
+                val n = zip.read(buffer)
+                if (n < 0) break
+                remaining -= n
+                if (remaining < 0) throw ScoreFormatException("El contenido descomprimido es demasiado grande")
+                if (!entry.isDirectory) content.write(buffer, 0, n)
             }
+            if (!entry.isDirectory) out[entry.name] = content.toByteArray()
             zip.closeEntry()
         }
     }

@@ -1111,6 +1111,7 @@ private fun formatHint(format: ScoreFormat): String = when (format) {
     ScoreFormat.MIDI -> "Eventos MIDI (Standard MIDI File)"
     ScoreFormat.ABC -> "Texto ABC"
     ScoreFormat.MEI -> "Music Encoding Initiative (XML)"
+    ScoreFormat.MUSESCORE -> "Partitura MuseScore (solo importación)"
     ScoreFormat.LILYPOND -> "Código LilyPond (solo exportación)"
     ScoreFormat.PDF -> "Documento A4 paginado, listo para imprimir"
     ScoreFormat.PNG -> "Imagen de la partitura"

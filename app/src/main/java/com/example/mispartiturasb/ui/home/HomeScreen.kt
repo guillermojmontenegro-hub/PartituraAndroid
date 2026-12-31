@@ -1,9 +1,8 @@
 package com.example.mispartiturasb.ui.home
 
-import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import android.provider.OpenableColumns
+import android.content.ClipData
+import android.webkit.MimeTypeMap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -79,6 +78,7 @@ import com.example.mispartiturasb.core.model.MeasureAttributes
 import com.example.mispartiturasb.core.model.Score
 import com.example.mispartiturasb.core.model.ScoreOps
 import com.example.mispartiturasb.core.model.TimeSignature
+import com.example.mispartiturasb.data.ImportedDocuments
 import com.example.mispartiturasb.data.ScoreStore
 import com.example.mispartiturasb.render.ScoreImageExporter
 import com.example.mispartiturasb.ui.components.IconAction
@@ -98,7 +98,12 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val documents = remember(context) { ImportedDocuments(context) }
 
+    var originalsRevision by remember { mutableStateOf(0) }
+    var originals by remember { mutableStateOf<List<File>>(emptyList()) }
+    var originalMessage by remember { mutableStateOf<String?>(null) }
+    var originalToDelete by remember { mutableStateOf<File?>(null) }
     var saved by remember { mutableStateOf<List<ScoreStore.SavedScore>>(emptyList()) }
     var loadingSaved by remember { mutableStateOf(true) }
     var importing by remember { mutableStateOf(false) }
@@ -117,7 +122,10 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(Unit) { refreshSaved() }
+    LaunchedEffect(store) { refreshSaved() }
+    LaunchedEffect(documents, originalsRevision) {
+        originals = withContext(Dispatchers.IO) { documents.list() }
+    }
 
     suspend fun saveAndChoose(score: Score) {
         val id = store.newId()
@@ -132,22 +140,50 @@ fun HomeScreen(
         if (uri != null) {
             importing = true
             scope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val name = queryDisplayName(context, uri) ?: uri.lastPathSegment ?: "archivo"
-                        val res = context.contentResolver.openInputStream(uri)
-                        val bytes = res?.use { it.readBytes() }
-                            ?: error("No se pudo leer el archivo")
-                        ScoreCodecs.decode(bytes, name) to name
+                try {
+                    val copied = withContext(Dispatchers.IO) { runCatching { documents.import(uri) } }
+                    val file = copied.getOrElse { e ->
+                        errorMessage = "No se pudo importar el archivo.\n${e.message ?: e.javaClass.simpleName}"
+                        return@launch
                     }
-                }
-                importing = false
-                result.onSuccess { (score, _) ->
-                    saveAndChoose(score)
-                }.onFailure { e ->
-                    errorMessage = "No se pudo importar el archivo.\n${e.message ?: e.javaClass.simpleName}"
+                    originalsRevision++
+                    val score = withContext(Dispatchers.IO) {
+                        runCatching {
+                            require(file.length() <= MAX_EDITABLE_IMPORT_BYTES) {
+                                "El archivo supera el tamaño admitido para editar."
+                            }
+                            ScoreCodecs.decode(file.readBytes(), file.name)
+                        }
+                    }
+                    score.onSuccess { saveAndChoose(it) }.onFailure { e ->
+                        originalMessage = "«${file.name}» está en Archivos originales. " +
+                            "No se pudo convertir a una partitura editable.\n${e.message.orEmpty()}"
+                    }
+                } finally {
+                    importing = false
                 }
             }
+        }
+    }
+
+    fun launchOriginal(file: File, share: Boolean) = scope.launch {
+        val sourceMime = withContext(Dispatchers.IO) { documents.mimeType(file) }
+        runCatching {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val mime = sourceMime?.takeUnless { it == "application/octet-stream" || it == "*/*" }
+                ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase())
+                ?: if (share) "application/octet-stream" else "*/*"
+            val intent = Intent(if (share) Intent.ACTION_SEND else Intent.ACTION_VIEW).apply {
+                if (share) {
+                    type = mime
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                } else setDataAndType(uri, mime)
+                clipData = ClipData.newRawUri(file.name, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, if (share) "Compartir archivo" else "Abrir archivo"))
+        }.onFailure {
+            errorMessage = "No se pudo ${if (share) "compartir" else "abrir"} «${file.name}»."
         }
     }
 
@@ -325,7 +361,7 @@ fun HomeScreen(
                             ) {
                                 Icon(Icons.Default.FolderOpen, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Abrir", maxLines = 1)
+                                Text("Importar", maxLines = 1)
                             }
                         }
                         if (importing) {
@@ -334,7 +370,7 @@ fun HomeScreen(
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    "Importando partitura…",
+                                    "Importando archivo…",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
@@ -375,6 +411,32 @@ fun HomeScreen(
                         sharing = sharingId == item.id,
                         onDelete = { deleteTarget = item }
                     )
+                }
+            }
+
+            if (originals.isNotEmpty()) {
+                item(key = "originals_header") { SectionHeader("Archivos originales", "${originals.size}") }
+                items(originals, key = { it.path }) { file ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = file.name,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            TextButton(onClick = { launchOriginal(file, share = false) }) { Text("Abrir") }
+                            IconAction(Icons.Default.Share, "Compartir original", { launchOriginal(file, share = true) })
+                            IconAction(Icons.Default.Delete, "Borrar original", { originalToDelete = file })
+                        }
+                    }
                 }
             }
 
@@ -455,7 +517,7 @@ fun HomeScreen(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            listOf("MusicXML", ".mxl", "MIDI", "ABC", "MEI").forEach { f ->
+                            listOf("MusicXML", ".mxl", "MIDI", "ABC", "MEI", "MuseScore (.mscz, .mscx)").forEach { f ->
                                 FilterChip(selected = false, onClick = {}, label = { Text(f) }, enabled = false)
                             }
                         }
@@ -489,6 +551,34 @@ fun HomeScreen(
             text = { Text("Leer permite anotar sin cambiar la música. Edición incluye Editar y Lápiz.") },
             confirmButton = { Button(onClick = { onRead(id, score) }) { Text("Leer") } },
             dismissButton = { TextButton(onClick = { onOpenEditor(id, score) }) { Text("Edición") } }
+        )
+    }
+
+    originalMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = { originalMessage = null },
+            title = { Text("Archivo importado") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { originalMessage = null }) { Text("Aceptar") } }
+        )
+    }
+
+    originalToDelete?.let { file ->
+        AlertDialog(
+            onDismissRequest = { originalToDelete = null },
+            title = { Text("Borrar archivo original") },
+            text = { Text("¿Borrar la copia de «${file.name}»? Las partituras editables no se borrarán.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    originalToDelete = null
+                    scope.launch {
+                        val deleted = withContext(Dispatchers.IO) { runCatching { documents.delete(file) } }
+                        if (deleted.isSuccess) originalsRevision++
+                        else errorMessage = "No se pudo borrar «${file.name}»."
+                    }
+                }) { Text("Borrar") }
+            },
+            dismissButton = { TextButton(onClick = { originalToDelete = null }) { Text("Cancelar") } }
         )
     }
 
@@ -936,11 +1026,7 @@ private fun buildNewScore(
     )
 }
 
-private fun queryDisplayName(context: Context, uri: Uri): String? = runCatching {
-    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-        if (c.moveToFirst()) c.getString(0) else null
-    }
-}.getOrNull()
+private const val MAX_EDITABLE_IMPORT_BYTES = 16L * 1024 * 1024
 
 private fun formatHint(format: ScoreFormat): String = when (format) {
     ScoreFormat.MUSICXML -> "Archivo editable para notación musical"
@@ -948,6 +1034,7 @@ private fun formatHint(format: ScoreFormat): String = when (format) {
     ScoreFormat.MIDI -> "Pista sonora de la partitura"
     ScoreFormat.ABC -> "Texto simple con acordes y letras"
     ScoreFormat.MEI -> "Codificación de música digital"
+    ScoreFormat.MUSESCORE -> "Partitura MuseScore (solo importación)"
     ScoreFormat.LILYPOND -> "Archivo fuente para LilyPond"
     ScoreFormat.PDF -> "Documento A4 paginado, listo para imprimir"
     ScoreFormat.PNG -> "Imagen de la partitura"
