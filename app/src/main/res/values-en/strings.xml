@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Clef</string>
+    <string name="app_name">Cleftone</string>
 
     <!-- Common -->
     <string name="common_cancel">Cancel</string>
@@ -190,8 +190,6 @@
     <string name="home_saved_loading">Looking for saved scores…</string>
     <string name="home_saved_empty">You have no saved scores yet. Create a new one, open a file or try a sample.</string>
     <string name="home_originals_header">Original files</string>
-    <string name="home_share_original">Share original</string>
-    <string name="home_delete_original">Delete original</string>
     <string name="home_samples_header">Samples to try</string>
     <string name="home_formats_header">Supported formats</string>
     <string name="home_bravura">Bravura music font (SIL Open Font License).</string>
@@ -234,6 +232,7 @@
     <string name="home_clef_label">Clef</string>
     <string name="home_clef_per_staff">Clef of each staff</string>
     <string name="home_create">Create</string>
+    <string name="home_format_pdf_readonly">PDF (read only)</string>
 
     <!-- Samples -->
     <string name="sample_escala_title">C Major Scale</string>
@@ -373,6 +372,13 @@
     <string name="reader_exit_body">If you leave now, the last changes will be lost.</string>
     <string name="reader_exit_retry">Retry</string>
     <string name="reader_exit_leave">Leave without saving</string>
+
+    <!-- PDF viewer -->
+    <string name="pdf_read_only">Read only</string>
+    <string name="pdf_page_of">Page %1$d of %2$d</string>
+    <string name="pdf_open_failed">The PDF file could not be opened.</string>
+    <string name="pdf_retry">Retry</string>
+    <string name="pdf_annotation_title">Annotation · Page %1$d</string>
 
     <!-- Note names (for pitches and keys) -->
     <string name="step_c">C</string>

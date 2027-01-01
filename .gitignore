@@ -16,3 +16,10 @@
 local.properties
 .kotlin
 .opencode/
+
+# Firmas de release (NO subir al repositorio; respaldar aparte)
+/keystore/
+/keystore.properties
+
+# APK de distribución (artefacto de build, no va al repo)
+*.apk

@@ -22,6 +22,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Clef"
+rootProject.name = "Cleftone"
 include(":app")
  

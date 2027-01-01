@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.Clef" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.Cleftone" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <!-- Splash de marca: emblema sobre el crema tinta-y-papel; al terminar la
+         actividad conmuta a Theme.Cleftone vía postSplashScreenTheme. -->
+    <style name="Theme.Cleftone.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_clef</item>
+        <item name="postSplashScreenTheme">@style/Theme.Cleftone</item>
+    </style>
 </resources>
