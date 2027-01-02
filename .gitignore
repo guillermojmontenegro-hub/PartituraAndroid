@@ -21,5 +21,8 @@ local.properties
 /keystore/
 /keystore.properties
 
+# Configuración de Firebase App Distribution (appId, testers; NO subir)
+/firebase.properties
+
 # APK de distribución (artefacto de build, no va al repo)
 *.apk

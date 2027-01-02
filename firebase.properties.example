@@ -1,0 +1,26 @@
+# Firebase App Distribution — copiar este archivo a `firebase.properties` y completar.
+# `firebase.properties` está ignorado por git (no subir appId ni emails al repositorio).
+#
+# Obtener el appId en la consola de Firebase:
+#   https://console.firebase.google.com/project/_/settings/general  (sección "Tus apps")
+# Formato: 1:<NUMERO_PROYECTO>:android:<HASH>
+
+# App ID de la app Android (obligatorio).
+appId=1:000000000000:android:0000000000000000000000
+
+# Grupos de testers (alias de la pestaña Testers en la consola), separados por coma.
+# Ejemplo: groups=testers,qa
+#groups=testers
+
+# O bien, emails individuales de testers, separados por coma.
+# Ejemplo: testers=ana@example.com,luis@example.com
+#testers=
+
+# Archivo de texto con las notas de la release (opcional; también vale `releaseNotes=` inline).
+#releaseNotesFile=
+
+# Autenticación de la subida:
+#  - Por defecto el plugin usa las credenciales de la Firebase CLI (`firebase login`).
+#  - Alternativa para CI: cuenta de servicio con rol "Firebase App Distribution Admin"
+#    y su clave JSON en `serviceCredentialsFile`, o la variable GOOGLE_APPLICATION_CREDENTIALS.
+#serviceCredentialsFile=

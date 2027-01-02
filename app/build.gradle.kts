@@ -1,8 +1,10 @@
+import com.google.firebase.appdistribution.gradle.firebaseAppDistribution
 import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.firebase.appdistribution)
 }
 
 // Credenciales de firmado release desde keystore.properties (ignorado por git).
@@ -10,6 +12,14 @@ val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.exists()) {
         keystorePropertiesFile.inputStream().use { load(it) }
+    }
+}
+
+// Configuración de Firebase App Distribution desde firebase.properties (ignorado por git).
+val firebasePropertiesFile = rootProject.file("firebase.properties")
+val firebaseProperties = Properties().apply {
+    if (firebasePropertiesFile.exists()) {
+        firebasePropertiesFile.inputStream().use { load(it) }
     }
 }
 
@@ -49,6 +59,22 @@ android {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
             }
+            // Subida a Firebase App Distribution (solo si hay firebase.properties).
+            if (firebasePropertiesFile.exists()) {
+                firebaseAppDistribution {
+                    appId = firebaseProperties.getProperty("appId")
+                    artifactType = "APK"
+                    firebaseProperties.getProperty("groups")
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { groups = it }
+                    firebaseProperties.getProperty("testers")
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { testers = it }
+                    firebaseProperties.getProperty("releaseNotesFile")
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { releaseNotesFile = it }
+                }
+            }
         }
     }
     compileOptions {
@@ -78,4 +104,11 @@ dependencies {
     androidTestImplementation(libs.androidx.junit)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
+}
+
+// Atajo: ./gradlew :app:distribute compila el release firmado y lo sube a Firebase App Distribution.
+tasks.register("distribute") {
+    group = "distribution"
+    description = "Compila el release firmado y lo sube a Firebase App Distribution"
+    dependsOn("assembleRelease", "appDistributionUploadRelease")
 }
