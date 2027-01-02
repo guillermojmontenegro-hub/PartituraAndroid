@@ -93,6 +93,7 @@ import com.guillermomontenegro.cleftone.core.model.TimeSignature
 import com.guillermomontenegro.cleftone.data.ImportedDocuments
 import com.guillermomontenegro.cleftone.data.ScoreStore
 import com.guillermomontenegro.cleftone.render.ScoreImageExporter
+import com.guillermomontenegro.cleftone.ui.components.AnnotationsExportDialog
 import com.guillermomontenegro.cleftone.ui.components.IconAction
 import com.guillermomontenegro.cleftone.ui.i18n.ResourceUserStrings
 import com.guillermomontenegro.cleftone.ui.i18n.keyLabel
@@ -130,6 +131,7 @@ fun HomeScreen(
     var deleteTarget by remember { mutableStateOf<ScoreStore.SavedScore?>(null) }
     var chooseMode by remember { mutableStateOf<Pair<String, Score>?>(null) }
     var shareTarget by remember { mutableStateOf<ScoreStore.SavedScore?>(null) }
+    var rasterChoice by remember { mutableStateOf<Pair<ScoreStore.SavedScore, ScoreFormat>?>(null) }
     var sharingId by remember { mutableStateOf<String?>(null) }
 
     fun refreshSaved() {
@@ -237,18 +239,25 @@ fun HomeScreen(
     }
 
     /** Exporta la partitura a [format] y la comparte mediante ACTION_SEND. */
-    fun shareSaved(item: ScoreStore.SavedScore, format: ScoreFormat) {
+    fun shareSaved(
+        item: ScoreStore.SavedScore,
+        format: ScoreFormat,
+        includeAnnotations: Boolean = false
+    ) {
         if (sharingId != null) return
         shareTarget = null
         sharingId = item.id
         scope.launch {
+            val annotations = if (includeAnnotations && format.isRaster) {
+                runCatching { store.loadNotes(item.id) }.getOrDefault(emptyList())
+            } else emptyList()
             val result = withContext(Dispatchers.Default) {
                 runCatching {
                     val score = withContext(Dispatchers.IO) { store.load(item.id) }
                         ?: error(strings.text(R.string.home_error_load, item.title))
                     val bytes = if (format.isRaster) {
-                        if (format == ScoreFormat.PDF) ScoreImageExporter.exportPdf(score, context)
-                        else ScoreImageExporter.exportPng(score, context)
+                        if (format == ScoreFormat.PDF) ScoreImageExporter.exportPdf(score, context, annotations)
+                        else ScoreImageExporter.exportPng(score, context, annotations = annotations)
                     } else {
                         ScoreCodecs.encode(score, format, strings)
                     }
@@ -679,7 +688,12 @@ fun HomeScreen(
                             color = scheme.surfaceContainerHigh,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { shareSaved(target, format) }
+                                .clickable {
+                                    if (format.isRaster) {
+                                        shareTarget = null
+                                        rasterChoice = target to format
+                                    } else shareSaved(target, format)
+                                }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -707,6 +721,16 @@ fun HomeScreen(
                 TextButton(onClick = { shareTarget = null }) { Text(stringResource(R.string.common_cancel)) }
             },
             confirmButton = { }
+        )
+    }
+
+    rasterChoice?.let { (item, format) ->
+        AnnotationsExportDialog(
+            onDismiss = { rasterChoice = null },
+            onChoose = { include ->
+                rasterChoice = null
+                shareSaved(item, format, includeAnnotations = include)
+            }
         )
     }
 

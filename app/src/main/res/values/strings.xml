@@ -398,4 +398,15 @@
 
     <!-- Inicio: prefijo de línea de pentagrama -->
     <string name="home_staff_letter">L</string>
+
+    <!-- Reproducción -->
+    <string name="playback_play">Reproducir</string>
+    <string name="playback_pause">Pausa</string>
+    <string name="playback_tempo_unit">BPM</string>
+
+    <!-- Exportación: anotaciones de Lectura -->
+    <string name="export_annotations_title">Anotaciones de Lectura</string>
+    <string name="export_annotations_body">¿Querés incluir en la exportación las anotaciones hechas en modo Lectura?</string>
+    <string name="export_with_annotations">Con anotaciones</string>
+    <string name="export_without_annotations">Sin anotaciones</string>
 </resources>

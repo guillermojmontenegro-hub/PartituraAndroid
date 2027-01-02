@@ -108,9 +108,11 @@ import com.guillermomontenegro.cleftone.core.model.effectiveAttributes
 import com.guillermomontenegro.cleftone.data.ScoreStore
 import com.guillermomontenegro.cleftone.render.ScoreImageExporter
 import com.guillermomontenegro.cleftone.ui.components.ActionPill
+import com.guillermomontenegro.cleftone.ui.components.AnnotationsExportDialog
 import com.guillermomontenegro.cleftone.ui.components.ControlRow
 import com.guillermomontenegro.cleftone.ui.components.ConsoleLabel
 import com.guillermomontenegro.cleftone.ui.components.IconAction
+import com.guillermomontenegro.cleftone.ui.components.PlaybackControl
 import com.guillermomontenegro.cleftone.ui.i18n.ResourceUserStrings
 import com.guillermomontenegro.cleftone.ui.i18n.keyLabel
 import com.guillermomontenegro.cleftone.ui.i18n.pitchLabel
@@ -177,6 +179,7 @@ fun EditorScreen(
     var showPencilHelp by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var pendingExport by remember { mutableStateOf<PendingExport?>(null) }
+    var annotationsPrompt by remember { mutableStateOf<ScoreFormat?>(null) }
 
     val createLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("*/*")
@@ -191,17 +194,20 @@ fun EditorScreen(
         }
     }
 
-    fun startExport(format: ScoreFormat) {
+    fun startExport(format: ScoreFormat, includeAnnotations: Boolean = false) {
         if (exporting) return
         exporting = true
         state.message = strings.text(R.string.editor_preparing, strings.formatName(format))
         val snapshot = state.score
         scope.launch {
+            val annotations = if (includeAnnotations && format.isRaster) {
+                runCatching { store.loadNotes(savedId) }.getOrDefault(emptyList())
+            } else emptyList()
             val result = withContext(Dispatchers.Default) {
                 runCatching {
                     if (format.isRaster) {
-                        if (format == ScoreFormat.PDF) ScoreImageExporter.exportPdf(snapshot, context)
-                        else ScoreImageExporter.exportPng(snapshot, context)
+                        if (format == ScoreFormat.PDF) ScoreImageExporter.exportPdf(snapshot, context, annotations)
+                        else ScoreImageExporter.exportPng(snapshot, context, annotations = annotations)
                     } else {
                         ScoreCodecs.encode(snapshot, format, strings)
                     }
@@ -370,6 +376,14 @@ fun EditorScreen(
                     .padding(top = 8.dp)
             )
 
+            // Reproducción con piano: play/pausa y tempo
+            PlaybackControl(
+                score = state.score,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(12.dp)
+            )
+
             // Aviso de reconocimiento / exportación
             state.message?.let { msg ->
                 Surface(
@@ -379,7 +393,7 @@ fun EditorScreen(
                     shadowElevation = 4.dp,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(12.dp)
+                        .padding(start = 12.dp, end = 12.dp, bottom = 76.dp)
                 ) {
                     Text(
                         text = msg,
@@ -412,7 +426,10 @@ fun EditorScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable(enabled = !exporting) { startExport(format) }
+                                .clickable(enabled = !exporting) {
+                                    if (format.isRaster) annotationsPrompt = format
+                                    else startExport(format)
+                                }
                                 .padding(horizontal = 8.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -441,6 +458,16 @@ fun EditorScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showExport = false }, enabled = !exporting) { Text(stringResource(R.string.common_close)) }
+            }
+        )
+    }
+
+    annotationsPrompt?.let { format ->
+        AnnotationsExportDialog(
+            onDismiss = { annotationsPrompt = null },
+            onChoose = { include ->
+                annotationsPrompt = null
+                startExport(format, includeAnnotations = include)
             }
         )
     }

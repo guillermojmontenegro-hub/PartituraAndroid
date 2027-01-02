@@ -398,4 +398,15 @@
 
     <!-- Home: staff line prefix -->
     <string name="home_staff_letter">S</string>
+
+    <!-- Playback -->
+    <string name="playback_play">Play</string>
+    <string name="playback_pause">Pause</string>
+    <string name="playback_tempo_unit">BPM</string>
+
+    <!-- Export: Reading annotations -->
+    <string name="export_annotations_title">Reading annotations</string>
+    <string name="export_annotations_body">Include the annotations made in Reading mode in the export?</string>
+    <string name="export_with_annotations">With annotations</string>
+    <string name="export_without_annotations">Without annotations</string>
 </resources>

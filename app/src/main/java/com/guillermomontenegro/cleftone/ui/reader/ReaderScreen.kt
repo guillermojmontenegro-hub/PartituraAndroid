@@ -22,6 +22,7 @@ import com.guillermomontenegro.cleftone.data.ScoreStore
 import com.guillermomontenegro.cleftone.ui.components.ActionPill
 import com.guillermomontenegro.cleftone.ui.components.ControlRow
 import com.guillermomontenegro.cleftone.ui.components.IconAction
+import com.guillermomontenegro.cleftone.ui.components.PlaybackControl
 import com.guillermomontenegro.cleftone.ui.editor.EDITOR_BASE_SS_DP
 import com.guillermomontenegro.cleftone.ui.editor.EditorMode
 import com.guillermomontenegro.cleftone.ui.editor.ScorePaper
@@ -156,20 +157,28 @@ fun ReaderScreen(id: String, score: Score, store: ScoreStore, onExit: () -> Unit
             }
         }
     ) { padding ->
-        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
-            val ss = EDITOR_BASE_SS_DP * zoom
-            val width = (maxWidth.value / ss).coerceAtLeast(14f)
-            val layout = remember(score, width) {
-                ScoreLayoutEngine.layout(score, ScoreLayoutEngine.Params(width, showHeader = true))
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val ss = EDITOR_BASE_SS_DP * zoom
+                val width = (maxWidth.value / ss).coerceAtLeast(14f)
+                val layout = remember(score, width) {
+                    ScoreLayoutEngine.layout(score, ScoreLayoutEngine.Params(width, showHeader = true))
+                }
+                ScorePaper(
+                    layout = layout, ssDp = ss, selected = null, inkStrokes = emptyList(),
+                    mode = EditorMode.READ, onTapAt = { _, _ -> }, onStrokeFinished = {}, onNoteDrag = {},
+                    paperOverlay = readingLayer(layout, ss, maxHeight, if (visible) notes else emptyList(),
+                        if (available && visible) tool else Tool.SCROLL, { change(it) }) { note, index ->
+                        draft = note to index
+                    },
+                    minPaperHeight = maxHeight
+                )
             }
-            ScorePaper(
-                layout = layout, ssDp = ss, selected = null, inkStrokes = emptyList(),
-                mode = EditorMode.READ, onTapAt = { _, _ -> }, onStrokeFinished = {}, onNoteDrag = {},
-                paperOverlay = readingLayer(layout, ss, maxHeight, if (visible) notes else emptyList(),
-                    if (available && visible) tool else Tool.SCROLL, { change(it) }) { note, index ->
-                    draft = note to index
-                },
-                minPaperHeight = maxHeight
+            PlaybackControl(
+                score = score,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(12.dp)
             )
         }
     }
